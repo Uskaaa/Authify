@@ -17,10 +17,12 @@ public class TeamService<TUser> : ITeamService
     private readonly IEmailSender _emailSender;
     private readonly InfrastructureOptions _options;
     private readonly IEnumerable<ITeamLifecycleHook> _teamLifecycleHooks;
+    private readonly ITeamManagementDelegate? _managementDelegate;
 
     public TeamService(ITeamDbContext db, IAuthifyDbContext authDb, UserManager<TUser> userManager,
         IEmailSender emailSender, InfrastructureOptions options,
-        IEnumerable<ITeamLifecycleHook> teamLifecycleHooks)
+        IEnumerable<ITeamLifecycleHook> teamLifecycleHooks,
+        ITeamManagementDelegate? managementDelegate = null)
     {
         _db = db;
         _authDb = authDb;
@@ -28,6 +30,14 @@ public class TeamService<TUser> : ITeamService
         _emailSender = emailSender;
         _options = options;
         _teamLifecycleHooks = teamLifecycleHooks;
+        _managementDelegate = managementDelegate;
+    }
+
+    /// <summary>A delegated roster manager acts as the team admin; everyone else (incl. the admin) as themselves.</summary>
+    private async Task<string> ResolveActingAdminAsync(string callerUserId)
+    {
+        if (_managementDelegate == null) return callerUserId;
+        return await _managementDelegate.GetActingAdminIdAsync(callerUserId) ?? callerUserId;
     }
 
     public async Task<OperationResult<TeamDto>> CreateTeamAsync(string adminUserId, CreateTeamRequest request)
@@ -143,6 +153,7 @@ public class TeamService<TUser> : ITeamService
 
     public async Task<OperationResult<List<TeamMemberDto>>> GetMembersAsync(string adminUserId)
     {
+        adminUserId = await ResolveActingAdminAsync(adminUserId);
         var team = await _db.Teams.FirstOrDefaultAsync(t => t.AdminUserId == adminUserId);
         if (team == null)
             return OperationResult<List<TeamMemberDto>>.Fail("Team nicht gefunden.");
@@ -173,6 +184,7 @@ public class TeamService<TUser> : ITeamService
 
     public async Task<OperationResult<TeamMemberDto>> CreateMemberAsync(string adminUserId, CreateTeamMemberRequest request)
     {
+        adminUserId = await ResolveActingAdminAsync(adminUserId);
         var team = await _db.Teams.FirstOrDefaultAsync(t => t.AdminUserId == adminUserId);
         if (team == null)
             return OperationResult<TeamMemberDto>.Fail("Team nicht gefunden.");

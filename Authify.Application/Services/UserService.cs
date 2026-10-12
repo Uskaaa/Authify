@@ -38,7 +38,12 @@ public class UserService<TUser> : IUserService
 
         var existingUser = await _userManager.FindByEmailAsync(user.Email);
         if (existingUser != null)
+        {
+            // A previous attempt may have failed at the mail step: let the user retry instead of locking the address.
+            if (!await _userManager.IsEmailConfirmedAsync(existingUser) && await _userManager.CheckPasswordAsync(existingUser, request.Password))
+                return await SendConfirmationEmailAsync(existingUser);
             return OperationResult.Fail("User already exists.");
+        }
 
         var result = await _userManager.CreateAsync(user, request.Password);
 
@@ -58,6 +63,11 @@ public class UserService<TUser> : IUserService
             }
         }
 
+        return await SendConfirmationEmailAsync(user);
+    }
+
+    private async Task<OperationResult> SendConfirmationEmailAsync(TUser user)
+    {
         var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
 
         var confirmationLink =
@@ -69,7 +79,15 @@ public class UserService<TUser> : IUserService
             actionLabel: "Confirm email",
             actionUrl: confirmationLink);
 
-        await _emailSender.SendEmailAsync(user.Email!, "Confirm your email", htmlContent);
+        try
+        {
+            await _emailSender.SendEmailAsync(user.Email!, "Confirm your email", htmlContent);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Confirmation email for {Email} could not be sent", user.Email);
+            return OperationResult.Fail("Your account was created, but the confirmation email could not be sent. Please try registering again in a few minutes.");
+        }
 
         return OperationResult.Ok();
     }

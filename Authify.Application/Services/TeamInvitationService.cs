@@ -18,10 +18,12 @@ public class TeamInvitationService<TUser> : ITeamInvitationService
     private readonly IEmailSender _emailSender;
     private readonly InfrastructureOptions _options;
     private readonly IEnumerable<ITeamLifecycleHook> _teamLifecycleHooks;
+    private readonly ITeamManagementDelegate? _managementDelegate;
 
     public TeamInvitationService(ITeamDbContext db, IAuthifyDbContext authDb, UserManager<TUser> userManager,
         IEmailSender emailSender, InfrastructureOptions options,
-        IEnumerable<ITeamLifecycleHook> teamLifecycleHooks)
+        IEnumerable<ITeamLifecycleHook> teamLifecycleHooks,
+        ITeamManagementDelegate? managementDelegate = null)
     {
         _db = db;
         _authDb = authDb;
@@ -29,10 +31,19 @@ public class TeamInvitationService<TUser> : ITeamInvitationService
         _emailSender = emailSender;
         _options = options;
         _teamLifecycleHooks = teamLifecycleHooks;
+        _managementDelegate = managementDelegate;
+    }
+
+    private async Task<string> ResolveActingAdminAsync(string callerUserId)
+    {
+        if (_managementDelegate == null) return callerUserId;
+        return await _managementDelegate.GetActingAdminIdAsync(callerUserId) ?? callerUserId;
     }
 
     public async Task<OperationResult<TeamInvitationDto>> CreateInvitationAsync(string adminUserId, CreateInvitationRequest request)
     {
+        var callerUserId = adminUserId;
+        adminUserId = await ResolveActingAdminAsync(adminUserId);
         var team = await _db.Teams.FirstOrDefaultAsync(t => t.AdminUserId == adminUserId);
         if (team == null)
             return OperationResult<TeamInvitationDto>.Fail("Team nicht gefunden.");
@@ -52,7 +63,7 @@ public class TeamInvitationService<TUser> : ITeamInvitationService
             ExpiresAt = request.ExpirationDays.HasValue
                 ? DateTime.UtcNow.AddDays(Math.Clamp(request.ExpirationDays.Value, 1, 365))
                 : null,
-            CreatedByUserId = adminUserId
+            CreatedByUserId = callerUserId
         };
 
         _db.TeamInvitations.Add(invitation);
@@ -70,6 +81,7 @@ public class TeamInvitationService<TUser> : ITeamInvitationService
 
     public async Task<OperationResult<List<TeamInvitationDto>>> GetInvitationsAsync(string adminUserId)
     {
+        adminUserId = await ResolveActingAdminAsync(adminUserId);
         var team = await _db.Teams.FirstOrDefaultAsync(t => t.AdminUserId == adminUserId);
         if (team == null)
             return OperationResult<List<TeamInvitationDto>>.Fail("Team nicht gefunden.");
@@ -85,6 +97,7 @@ public class TeamInvitationService<TUser> : ITeamInvitationService
 
     public async Task<OperationResult> RevokeInvitationAsync(string adminUserId, string invitationId)
     {
+        adminUserId = await ResolveActingAdminAsync(adminUserId);
         var team = await _db.Teams.FirstOrDefaultAsync(t => t.AdminUserId == adminUserId);
         if (team == null)
             return OperationResult.Fail("Team nicht gefunden.");
