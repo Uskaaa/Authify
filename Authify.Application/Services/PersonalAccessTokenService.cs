@@ -11,10 +11,12 @@ namespace Authify.Application.Services;
 public class PersonalAccessTokenService : IPersonalAccessTokenService
 {
     private readonly IAuthifyDbContext _dbContext;
+    private readonly ITeamService _teamService;
 
-    public PersonalAccessTokenService(IAuthifyDbContext dbContext)
+    public PersonalAccessTokenService(IAuthifyDbContext dbContext, ITeamService teamService)
     {
         _dbContext = dbContext;
+        _teamService = teamService;
     }
 
     public async Task<OperationResult<CreatePersonalAccessTokenResponse>> CreateAsync(string userId, CreatePersonalAccessTokenRequest request)
@@ -27,6 +29,17 @@ public class PersonalAccessTokenService : IPersonalAccessTokenService
             return OperationResult<CreatePersonalAccessTokenResponse>.Fail("TenantId is required.");
         if (string.IsNullOrWhiteSpace(request.EndUserId))
             return OperationResult<CreatePersonalAccessTokenResponse>.Fail("EndUserId is required.");
+
+        // A token is bound to whoever is authenticated here and to that user's own owner scope (their user id,
+        // or the team they belong to). Taking both from the request body let any signed-in user mint a token
+        // claiming another user (e.g. the team admin) or another tenant — and then act as them at the gateway.
+        if (!string.Equals(request.EndUserId, userId, StringComparison.Ordinal))
+            return OperationResult<CreatePersonalAccessTokenResponse>.Fail("EndUserId must be the authenticated user.");
+
+        var teamResult = await _teamService.GetTeamByMemberAsync(userId);
+        var ownScope = teamResult.Success && teamResult.Data != null ? teamResult.Data.Id : userId;
+        if (!string.Equals(request.TenantId, ownScope, StringComparison.Ordinal))
+            return OperationResult<CreatePersonalAccessTokenResponse>.Fail("TenantId must be your own scope.");
 
         var rawToken = GenerateRawToken();
         var tokenHash = ComputeSha256(rawToken);
