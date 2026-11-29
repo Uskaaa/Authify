@@ -7,7 +7,7 @@
         <RootNamespace>Authify.Application</RootNamespace>
         <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
         <Authors>carefreeerror20</Authors>
-        <Version>1.5.14</Version>
+        <Version>1.5.15</Version>
     </PropertyGroup>
 
     <ItemGroup>
