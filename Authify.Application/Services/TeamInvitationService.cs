@@ -69,14 +69,26 @@ public class TeamInvitationService<TUser> : ITeamInvitationService
         _db.TeamInvitations.Add(invitation);
         await _db.SaveChangesAsync();
 
-        // Bei persönlicher Einladung: E-Mail versenden
-        if (!string.IsNullOrEmpty(invitation.Email))
+        // Bei persönlicher Einladung: E-Mail versenden. Ohne Mailserver oder bei einem
+        // Versandfehler bleibt die Einladung gültig; der Admin teilt dann den Link selbst.
+        var emailSent = false;
+        if (!string.IsNullOrEmpty(invitation.Email) && _emailSender.IsConfigured)
         {
             var inviteLink = $"{_options.Domain.TrimEnd("/")}/accept-invitation?token={Uri.EscapeDataString(token)}";
-            await SendInvitationEmailAsync(invitation.Email, team.Name, inviteLink);
+            try
+            {
+                await SendInvitationEmailAsync(invitation.Email, team.Name, inviteLink);
+                emailSent = true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Invitation email could not be sent: {ex.Message}");
+            }
         }
 
-        return OperationResult<TeamInvitationDto>.Ok(MapToDto(invitation, team.Name));
+        var dto = MapToDto(invitation, team.Name);
+        dto.EmailSent = emailSent;
+        return OperationResult<TeamInvitationDto>.Ok(dto);
     }
 
     public async Task<OperationResult<List<TeamInvitationDto>>> GetInvitationsAsync(string adminUserId)

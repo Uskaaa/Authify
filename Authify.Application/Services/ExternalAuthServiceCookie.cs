@@ -95,7 +95,14 @@ public class ExternalAuthServiceCookie<TUser> : IExternalAuthService
             if (pref.Success && pref.Data != null)
             {
                 var method = pref.Data.Method;
+                try
+            {
                 await _otpService.GenerateAndSendOtpAsync(user, method);
+            }
+            catch (Exception)
+            {
+                return new RedirectResult("/login?error=otp_send_failed");
+            }
 
                 var token = _otpService.GenerateToken(user.Email, false, method);
                 return new RedirectResult($"/twofactor?token={token}");
@@ -139,7 +146,14 @@ public class ExternalAuthServiceCookie<TUser> : IExternalAuthService
         if (prefNew.Success && prefNew.Data != null)
         {
             var method = prefNew.Data.Method;
-            await _otpService.GenerateAndSendOtpAsync(existingUser, method);
+            try
+            {
+                await _otpService.GenerateAndSendOtpAsync(existingUser, method);
+            }
+            catch (Exception)
+            {
+                return new RedirectResult("/login?error=otp_send_failed");
+            }
 
             var token = _otpService.GenerateToken(existingUser.Email, false, method);
             return new RedirectResult($"/twofactor?token={token}");

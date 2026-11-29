@@ -124,7 +124,14 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
         {
             var method = preferredResult.Data.Method;
 
-            await _otpService.GenerateAndSendOtpAsync(user, method);
+            try
+            {
+                await _otpService.GenerateAndSendOtpAsync(user, method);
+            }
+            catch (Exception)
+            {
+                return new RedirectResult("/login?error=otp_send_failed");
+            }
             var otpToken = _otpService.GenerateToken(user.Email, rememberMe: true, method);
 
             var redirectUrlOtp =

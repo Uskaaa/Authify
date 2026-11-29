@@ -18,9 +18,12 @@ public class TwoFactorClaimService<TUser> : ITwoFactorClaimService
     private readonly UserManager<TUser> _userManager;
     private readonly IAuthifyDbContext _context;
     private readonly InfrastructureOptions _infrastructureOptions;
+    private readonly IEmailSender? _emailSender;
 
-    public TwoFactorClaimService(UserManager<TUser> userManager, IAuthifyDbContext context, InfrastructureOptions infrastructureOptions)
+    public TwoFactorClaimService(UserManager<TUser> userManager, IAuthifyDbContext context, InfrastructureOptions infrastructureOptions,
+        IEmailSender? emailSender = null)
     {
+        _emailSender = emailSender;
         _userManager = userManager;
         _context = context;
         _infrastructureOptions = infrastructureOptions;
@@ -43,6 +46,8 @@ public class TwoFactorClaimService<TUser> : ITwoFactorClaimService
             case TwoFactorMethod.Email:
                 if (string.IsNullOrEmpty(user.Email) || !user.EmailConfirmed)
                     return OperationResult.Fail("Email is not set or confirmed.");
+                if (_emailSender is { IsConfigured: false })
+                    return OperationResult.Fail("E-mail codes are not available on this server. Use an authenticator app instead.");
                 break;
             case TwoFactorMethod.Totp:
                 // Totp can only be (re-)enabled/prioritized here once initial setup has been

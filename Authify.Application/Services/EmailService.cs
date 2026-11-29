@@ -23,6 +23,8 @@ public class EmailService : IEmailSender
         }
     }
 
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_smtpClient.Host);
+
     public async Task SendEmailAsync(string toEmail, string subject, string body)
     {
         if (string.IsNullOrWhiteSpace(_smtpClient.Host))

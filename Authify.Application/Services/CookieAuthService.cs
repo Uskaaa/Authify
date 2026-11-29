@@ -160,7 +160,14 @@ public class CookieAuthService<TUser> : IAuthServiceCookie
         if (user == null)
             return OperationResult.Fail("Benutzer nicht gefunden.");
 
-        await _otpService.GenerateAndSendOtpAsync(user, request.TwoFactorMethod);
+        try
+        {
+            await _otpService.GenerateAndSendOtpAsync(user, request.TwoFactorMethod);
+        }
+        catch (Exception)
+        {
+            return OperationResult.Fail(OtpDeliveryFailed);
+        }
         return OperationResult.Ok();
     }
 
@@ -179,13 +186,23 @@ public class CookieAuthService<TUser> : IAuthServiceCookie
 
     // ── Hilfsmethoden ────────────────────────────────────────────────────────
 
+    private const string OtpDeliveryFailed =
+        "The sign-in code could not be sent. Use another two-factor method or ask an administrator.";
+
     private async Task<OperationResult<PendingLoginResult>> BuildPendingResultAsync(TUser user, bool rememberMe)
     {
         var preferredResult = await _twoFactorClaimService.GetPreferredAsync(user.Id);
         if (preferredResult.Success && preferredResult.Data != null)
         {
             var method = preferredResult.Data.Method;
-            await _otpService.GenerateAndSendOtpAsync(user, method);
+            try
+            {
+                await _otpService.GenerateAndSendOtpAsync(user, method);
+            }
+            catch (Exception)
+            {
+                return OperationResult<PendingLoginResult>.Fail(OtpDeliveryFailed);
+            }
             var otpToken = _otpService.GenerateToken(user.Email!, rememberMe, method);
             return OperationResult<PendingLoginResult>.Ok(new PendingLoginResult
             {
