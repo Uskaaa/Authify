@@ -11,9 +11,10 @@ namespace Authify.Application.Services;
 public class PersonalAccessTokenService : IPersonalAccessTokenService
 {
     private readonly IAuthifyDbContext _dbContext;
-    private readonly ITeamService _teamService;
+    private readonly ITeamService? _teamService;
 
-    public PersonalAccessTokenService(IAuthifyDbContext dbContext, ITeamService teamService)
+    // Teams are optional (AddAuthifyTeams): without them the owner scope is the user itself.
+    public PersonalAccessTokenService(IAuthifyDbContext dbContext, ITeamService? teamService = null)
     {
         _dbContext = dbContext;
         _teamService = teamService;
@@ -36,8 +37,8 @@ public class PersonalAccessTokenService : IPersonalAccessTokenService
         if (!string.Equals(request.EndUserId, userId, StringComparison.Ordinal))
             return OperationResult<CreatePersonalAccessTokenResponse>.Fail("EndUserId must be the authenticated user.");
 
-        var teamResult = await _teamService.GetTeamByMemberAsync(userId);
-        var ownScope = teamResult.Success && teamResult.Data != null ? teamResult.Data.Id : userId;
+        var teamResult = _teamService != null ? await _teamService.GetTeamByMemberAsync(userId) : null;
+        var ownScope = teamResult is { Success: true, Data: not null } ? teamResult.Data.Id : userId;
         if (!string.Equals(request.TenantId, ownScope, StringComparison.Ordinal))
             return OperationResult<CreatePersonalAccessTokenResponse>.Fail("TenantId must be your own scope.");
 

@@ -25,6 +25,9 @@ public class EmailService : IEmailSender
 
     public async Task SendEmailAsync(string toEmail, string subject, string body)
     {
+        if (string.IsNullOrWhiteSpace(_smtpClient.Host))
+            throw new InvalidOperationException("E-mail is not configured (SMTP host missing). Ask an administrator.");
+
         try 
         {
             var message = new MailMessage
