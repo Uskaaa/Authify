@@ -31,6 +31,8 @@ public interface IAuthifyDataService
 
     //UserService
     Task<OperationResult> RegisterAsync(RegisterRequest registerRequest);
+    /// <summary>Whether the register page is open (IRegistrationPolicy). Only for display; the server enforces it.</summary>
+    Task<bool> IsSelfRegistrationOpenAsync() => Task.FromResult(true);
     Task<OperationResult> ConfirmEmailAsync(EmailConfirmationRequest emailConfirmationRequest);
     Task<OperationResult> ForgotPasswordAsync(ForgotPasswordRequest forgotPasswordRequest);
     Task<OperationResult> ResetPasswordAsync(ResetPasswordRequest resetPasswordRequest);

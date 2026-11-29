@@ -12,11 +12,18 @@ namespace Authify.Client.Server.Controllers;
 public class ServerUserController : ControllerBase
 {
     private readonly IUserService _userService;
+    private readonly IRegistrationPolicy? _registrationPolicy;
 
-    public ServerUserController(IUserService userService)
+    public ServerUserController(IUserService userService, IRegistrationPolicy? registrationPolicy = null)
     {
         _userService = userService;
+        _registrationPolicy = registrationPolicy;
     }
+
+    [HttpGet("registration-status")]
+    [AllowAnonymous]
+    public async Task<IActionResult> RegistrationStatus() =>
+        Ok(new RegistrationStatusResponse { SelfRegistrationOpen = _registrationPolicy == null || await _registrationPolicy.IsSelfRegistrationOpenAsync(HttpContext.RequestAborted) });
 
     private string? GetUserId() => User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 

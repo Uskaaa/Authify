@@ -16,10 +16,13 @@ public class UserService<TUser> : IUserService
     private readonly InfrastructureOptions _infrastructureOptions;
     private readonly IEnumerable<IUserRegistrationHook> _registrationHooks;
     private readonly ILogger<UserService<TUser>> _logger;
+    private readonly IRegistrationPolicy? _registrationPolicy;
 
     public UserService(UserManager<TUser> userManager, IEmailSender emailSender,
-        InfrastructureOptions infrastructureOptions, IEnumerable<IUserRegistrationHook> registrationHooks, ILogger<UserService<TUser>> logger)
+        InfrastructureOptions infrastructureOptions, IEnumerable<IUserRegistrationHook> registrationHooks, ILogger<UserService<TUser>> logger,
+        IRegistrationPolicy? registrationPolicy = null)
     {
+        _registrationPolicy = registrationPolicy;
         _userManager = userManager;
         _emailSender = emailSender;
         _infrastructureOptions = infrastructureOptions;
@@ -27,8 +30,16 @@ public class UserService<TUser> : IUserService
         _logger = logger; 
     }
 
+    public const string RegistrationClosed = "Registration is closed. Ask an administrator for an invitation.";
+
+    private async Task<bool> IsSelfRegistrationOpenAsync() =>
+        _registrationPolicy == null || await _registrationPolicy.IsSelfRegistrationOpenAsync();
+
     public async Task<OperationResult> RegisterAsync(RegisterRequest request)
     {
+        if (!await IsSelfRegistrationOpenAsync())
+            return OperationResult.Fail(RegistrationClosed);
+
         var user = new TUser
         {
             FullName = request.FullName,

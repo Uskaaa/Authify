@@ -11,11 +11,18 @@ namespace Authify.Api.Controllers;
 public class UserController : ControllerBase
 {
     private readonly IUserService _userService;
+    private readonly IRegistrationPolicy? _registrationPolicy;
 
-    public UserController(IUserService userService)
+    public UserController(IUserService userService, IRegistrationPolicy? registrationPolicy = null)
     {
         _userService = userService;
+        _registrationPolicy = registrationPolicy;
     }
+
+    [HttpGet(nameof(RegistrationStatus))]
+    [AllowAnonymous]
+    public async Task<IActionResult> RegistrationStatus() =>
+        Ok(new RegistrationStatusResponse { SelfRegistrationOpen = _registrationPolicy == null || await _registrationPolicy.IsSelfRegistrationOpenAsync(HttpContext.RequestAborted) });
     
     [HttpPost(nameof(Register))]
     public async Task<IActionResult> Register([FromBody] RegisterRequest registerRequest)

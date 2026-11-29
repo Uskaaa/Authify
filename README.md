@@ -264,6 +264,35 @@ A built-in `applyTheme` script restores the user's last preference from `localSt
 
 ---
 
+## Closed registration (optional)
+
+By default anyone can create an account on `/register` or with a first Google, GitHub or Facebook sign-in.
+A self-hosted app (like Nextcloud or Open WebUI) usually lets only the first admin register and adds everyone else
+by invitation, by admin-created accounts or via LDAP. Register an `IRegistrationPolicy` for that:
+
+```csharp
+public sealed class FirstAdminOnly(AppDbContext db) : IRegistrationPolicy
+{
+    public async Task<bool> IsSelfRegistrationOpenAsync(CancellationToken ct = default) =>
+        !await db.Users.AnyAsync(ct);   // open until the first account exists
+}
+
+builder.Services.AddScoped<IRegistrationPolicy, FirstAdminOnly>();
+```
+
+When the policy says closed:
+
+| Path | Behaviour |
+|---|---|
+| `/register`, `POST …/register` | page shows "registration closed"; the API refuses |
+| First external sign-in (no account for that e-mail) | back to `/login?error=registration_closed`; existing accounts can still link a provider |
+| Login page | "Register" link is hidden |
+| Invitation links, admin-created members, LDAP | unchanged |
+
+The UI asks `GET api/user/registrationstatus` (WASM) or the policy directly (Server). Without a policy, nothing changes.
+
+---
+
 ## Team Account Features (optional)
 
 Team features are **opt-in**. When disabled (the default), nothing changes for solo-account apps — the UI pages and nav items simply don't appear. Enable them per project by following the steps below.
