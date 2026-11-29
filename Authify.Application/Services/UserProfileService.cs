@@ -67,6 +67,9 @@ public class UserProfileService<TUser> : IUserProfileService
         // E-Mail ändern
         if (!string.IsNullOrEmpty(request.Email) && request.Email != user.Email)
         {
+            if (!_emailSender.IsConfigured)
+                return OperationResult.Fail("Changing the e-mail address needs a mail server, which this server does not have. Ask an administrator to change it.");
+
             var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
             user.Email = request.Email;
             user.EmailConfirmed = false;
@@ -79,7 +82,14 @@ public class UserProfileService<TUser> : IUserProfileService
                 actionLabel: "Confirm email",
                 actionUrl: confirmationLink);
 
-            await _emailSender.SendEmailAsync(user.Email!, "Confirm your email", htmlContent);
+            try
+            {
+                await _emailSender.SendEmailAsync(user.Email!, "Confirm your email", htmlContent);
+            }
+            catch (Exception)
+            {
+                return OperationResult.Fail("The confirmation email could not be sent. Your e-mail address was not changed.");
+            }
         }
 
         await _userManager.UpdateAsync(user);

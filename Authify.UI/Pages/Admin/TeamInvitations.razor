@@ -302,7 +302,7 @@
             var baseUrl = NavigationManager.BaseUri.TrimEnd('/');
             _newInvitationLink = $"{baseUrl}/accept-invitation?token={result.Data.Token}";
 
-            if (!string.IsNullOrWhiteSpace(sentEmail))
+            if (!string.IsNullOrWhiteSpace(sentEmail) && result.Data.EmailSent)
             {
                 _newInvitationSentByEmail = true;
                 _newInvitationEmail = sentEmail;

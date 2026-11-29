@@ -10,6 +10,8 @@ public class TeamInvitationDto
     public int? MaxUses { get; set; }
     public int UsedCount { get; set; }
     public bool IsRevoked { get; set; }
+    /// <summary>Only set on create: true when the invitation e-mail was actually sent.</summary>
+    public bool EmailSent { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
     public bool IsExpired => ExpiresAt.HasValue && DateTime.UtcNow > ExpiresAt.Value;

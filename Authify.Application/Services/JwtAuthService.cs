@@ -124,7 +124,14 @@ public class JwtAuthService<TUser> : IAuthServiceJwt
             return OperationResult<(string, string)?>.Fail("Benutzer nicht gefunden.");
         
         // OTP senden mit gewünschter Methode
-        await _otpService.GenerateAndSendOtpAsync(user, request.TwoFactorMethod);
+        try
+        {
+            await _otpService.GenerateAndSendOtpAsync(user, request.TwoFactorMethod);
+        }
+        catch (Exception)
+        {
+            return OperationResult.Fail("The sign-in code could not be sent.");
+        }
 
         return OperationResult.Ok();
     }
@@ -148,7 +155,14 @@ public class JwtAuthService<TUser> : IAuthServiceJwt
         if (preferredResult.Success && preferredResult.Data != null)
         {
             var method = preferredResult.Data.Method;
-            await _otpService.GenerateAndSendOtpAsync(user, method);
+            try
+            {
+                await _otpService.GenerateAndSendOtpAsync(user, method);
+            }
+            catch (Exception)
+            {
+                return OperationResult<(string, string)?>.Fail("The sign-in code could not be sent.");
+            }
             var otpToken = _otpService.GenerateToken(user.Email!, request.RememberMe, method);
             return OperationResult<(string, string)?>.Ok((AccessToken: otpToken, RefreshToken: string.Empty));
         }

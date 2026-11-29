@@ -122,6 +122,9 @@ public class UserService<TUser> : IUserService
         if (user == null || !(await _userManager.IsEmailConfirmedAsync(user)))
             return OperationResult.Fail("Invalid request.");
 
+        if (!_emailSender.IsConfigured)
+            return OperationResult.Fail("Password reset by e-mail is not available on this server. Ask an administrator to reset your password.");
+
         var token = await _userManager.GeneratePasswordResetTokenAsync(user);
         var resetLink =
             $"{_infrastructureOptions.Domain.TrimEnd("/")}/reset-password?email={Uri.EscapeDataString(user.Email!)}&token={Uri.EscapeDataString(token)}";
@@ -133,7 +136,15 @@ public class UserService<TUser> : IUserService
             actionUrl: resetLink,
             outro: "If you did not request a password reset, you can safely ignore this email.");
 
-        await _emailSender.SendEmailAsync(user.Email!, "Reset your password", htmlContent);
+        try
+        {
+            await _emailSender.SendEmailAsync(user.Email!, "Reset your password", htmlContent);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Password reset email for {Email} could not be sent", user.Email);
+            return OperationResult.Fail("The password reset email could not be sent. Please try again later.");
+        }
 
         return OperationResult.Ok();
     }
