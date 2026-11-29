@@ -77,7 +77,10 @@ public class CookieAuthService<TUser> : IAuthServiceCookie
         if (deactivation.Data != null && deactivation.Data.IsDeactivated)
             return OperationResult<PendingLoginResult>.Fail("Your account is deactivated. Please contact support!");
 
-        var checkResult = await _signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: false);
+        // Same as the JWT login: failed attempts count toward the Identity lockout (default 5 attempts, 5 minutes).
+        var checkResult = await _signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
+        if (checkResult.IsLockedOut)
+            return OperationResult<PendingLoginResult>.Fail("Account ist wegen zu vieler Fehlversuche gesperrt. Bitte warten Sie 5 Minuten.");
         if (!checkResult.Succeeded)
             return OperationResult<PendingLoginResult>.Fail("Ungültige Anmeldedaten!");
 

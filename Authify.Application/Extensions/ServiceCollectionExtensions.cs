@@ -45,13 +45,17 @@ public static class ServiceCollectionExtensions
         services.AddDataProtection();
         services.AddMemoryCache();
 
-        services.AddSingleton(new SmtpClient
+        // SMTP is optional (e.g. a self-hosted app without mail): without a host the app starts, and only sending mail fails
+        // with a clear message (EmailService). SmtpClient.Host throws on an empty string, so it is set only when configured.
+        var smtpClient = new SmtpClient
         {
-            Host = options.SmtpHost,
-            Port = options.SmtpPort,
+            Port = options.SmtpPort > 0 ? options.SmtpPort : 587,
             EnableSsl = options.EnableSsl,
             Credentials = new NetworkCredential(options.SmtpUsername, options.SmtpPassword)
-        });
+        };
+        if (!string.IsNullOrWhiteSpace(options.SmtpHost))
+            smtpClient.Host = options.SmtpHost;
+        services.AddSingleton(smtpClient);
 
         return services;
     }
