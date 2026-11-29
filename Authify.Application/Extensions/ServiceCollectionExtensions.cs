@@ -30,6 +30,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISmsSender, SmsSender>();
         services.AddScoped<IOtpService<TUser>, OtpService<TUser>>();
         services.AddScoped<IUserService, UserService<TUser>>();
+        services.TryAddScoped<IRegistrationPolicy, OpenRegistrationPolicy>();
         services.AddScoped<ITwoFactorClaimService, TwoFactorClaimService<TUser>>();
         services.AddScoped<IUserProfileService, UserProfileService<TUser>>();
         services.AddScoped<IUserAccountService, UserAccountService<TUser>>();

@@ -88,9 +88,12 @@
                 </button>
             </div>
 
-            <p style="text-align:center;margin-top:1.5rem;font-size:0.875rem;color:var(--text-secondary);">
-                @Loc["Footer_NoAccount"] <a href="register" style="color:var(--accent);font-weight:500;text-decoration:none;">@Loc["Link_Register"]</a>
-            </p>
+            @if (_registrationOpen)
+            {
+                <p style="text-align:center;margin-top:1.5rem;font-size:0.875rem;color:var(--text-secondary);">
+                    @Loc["Footer_NoAccount"] <a href="register" style="color:var(--accent);font-weight:500;text-decoration:none;">@Loc["Link_Register"]</a>
+                </p>
+            }
 
             @if (TeamFeature.IsEnabled)
             {
@@ -108,6 +111,7 @@
     private bool _isLoading;
     private bool _showPassword;
     private string? _errorMessage;
+    private bool _registrationOpen = true;
     private string? _returnUrl;
 
     protected override async Task OnInitializedAsync()
@@ -116,6 +120,9 @@
         var queryParams = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
         _returnUrl = queryParams.GetValueOrDefault("returnUrl").ToString();
         if (string.IsNullOrEmpty(_returnUrl)) _returnUrl = null;
+        _registrationOpen = await DataService.IsSelfRegistrationOpenAsync();
+        if (queryParams.GetValueOrDefault("error").ToString() == "registration_closed")
+            _errorMessage = Loc["Error_RegistrationClosed"];
 
         if (uri.Fragment.Length > 1)
         {

@@ -183,6 +183,19 @@ public class WasmDataService : IAuthifyDataService
     public Task<OperationResult> RegisterAsync(RegisterRequest registerRequest) =>
         PostAsync("api/user/register", registerRequest);
 
+    public async Task<bool> IsSelfRegistrationOpenAsync()
+    {
+        try
+        {
+            var status = await _httpClient.GetFromJsonAsync<RegistrationStatusResponse>("api/user/registrationstatus", _jsonOptions);
+            return status?.SelfRegistrationOpen ?? true;
+        }
+        catch (Exception)
+        {
+            return true;   // older API without the endpoint: register stays as before; the server still decides
+        }
+    }
+
     public Task<OperationResult> ConfirmEmailAsync(EmailConfirmationRequest emailConfirmationRequest) =>
         PostAsync("api/user/confirmemail", emailConfirmationRequest);
 

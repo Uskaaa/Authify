@@ -109,4 +109,13 @@
     <data name="Error_RegisterFailed" xml:space="preserve">
     <value>Registrierung fehlgeschlagen.</value>
   </data>
+  <data name="Title_RegistrationClosed" xml:space="preserve">
+    <value>Registrierung geschlossen</value>
+  </data>
+  <data name="Text_RegistrationClosed" xml:space="preserve">
+    <value>Neue Konten legt ein Administrator an. Bitte ihn um einen Einladungslink, oder melde dich an, wenn du schon ein Konto hast.</value>
+  </data>
+  <data name="Link_ToLogin" xml:space="preserve">
+    <value>Zur Anmeldung</value>
+  </data>
 </root>

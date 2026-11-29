@@ -84,4 +84,7 @@
     <data name="Error_LoginFailed" xml:space="preserve">
     <value>Anmeldung fehlgeschlagen.</value>
   </data>
+  <data name="Error_RegistrationClosed" xml:space="preserve">
+    <value>Zu dieser Anmeldung gibt es kein Konto, und die Registrierung ist geschlossen. Bitte einen Administrator um eine Einladung.</value>
+  </data>
 </root>

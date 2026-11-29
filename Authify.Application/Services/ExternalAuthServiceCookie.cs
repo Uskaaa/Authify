@@ -15,13 +15,16 @@ public class ExternalAuthServiceCookie<TUser> : IExternalAuthService
     private readonly UserManager<TUser> _userManager;
     private readonly ITwoFactorClaimService _twoFactorClaimService;
     private readonly IOtpService<TUser> _otpService;
+    private readonly IRegistrationPolicy? _registrationPolicy;
 
     public ExternalAuthServiceCookie(
         SignInManager<TUser> signInManager,
         UserManager<TUser> userManager,
         ITwoFactorClaimService twoFactorClaimService,
-        IOtpService<TUser> otpService)
+        IOtpService<TUser> otpService,
+        IRegistrationPolicy? registrationPolicy = null)
     {
+        _registrationPolicy = registrationPolicy;
         _signInManager = signInManager;
         _userManager = userManager;
         _twoFactorClaimService = twoFactorClaimService;
@@ -109,6 +112,10 @@ public class ExternalAuthServiceCookie<TUser> : IExternalAuthService
 
         if (existingUser == null)
         {
+            // Closed registration: only existing accounts may link an external login (invitation, admin, LDAP create accounts).
+            if (_registrationPolicy != null && !await _registrationPolicy.IsSelfRegistrationOpenAsync())
+                return new RedirectResult("/login?error=registration_closed");
+
             existingUser = new TUser
             {
                 Email = email,

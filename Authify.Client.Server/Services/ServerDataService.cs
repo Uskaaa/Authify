@@ -21,6 +21,7 @@ public class ServerDataService<TUser> : IAuthifyDataService where TUser : Applic
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<ServerDataService<TUser>> _logger;
+    private readonly IRegistrationPolicy? _registrationPolicy;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -32,8 +33,10 @@ public class ServerDataService<TUser> : IAuthifyDataService where TUser : Applic
         IExternalLoginManagementService externalLoginManagementService,
         IHttpContextAccessor httpContextAccessor,
         IHttpClientFactory httpClientFactory,
-        ILogger<ServerDataService<TUser>> logger)
+        ILogger<ServerDataService<TUser>> logger,
+        IRegistrationPolicy? registrationPolicy = null)
     {
+        _registrationPolicy = registrationPolicy;
         _userService = userService;
         _userAccountService = userAccountService;
         _userProfileService = userProfileService;
@@ -171,6 +174,9 @@ public class ServerDataService<TUser> : IAuthifyDataService where TUser : Applic
     // ---- UserService ----
 
     public Task<OperationResult> RegisterAsync(RegisterRequest registerRequest) => _userService.RegisterAsync(registerRequest);
+
+    public async Task<bool> IsSelfRegistrationOpenAsync() =>
+        _registrationPolicy == null || await _registrationPolicy.IsSelfRegistrationOpenAsync();
 
     public Task<OperationResult> ConfirmEmailAsync(EmailConfirmationRequest emailConfirmationRequest) => _userService.ConfirmEmailAsync(emailConfirmationRequest);
 

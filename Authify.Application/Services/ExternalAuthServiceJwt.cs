@@ -17,6 +17,7 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
     private readonly IOtpService<TUser> _otpService;
     private readonly ITwoFactorClaimService _twoFactorClaimService;
     private readonly IAuthifyDbContext _context;
+    private readonly IRegistrationPolicy? _registrationPolicy;
 
     public ExternalAuthServiceJwt(
         SignInManager<TUser> signInManager,
@@ -24,8 +25,10 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
         IJwtTokenService jwtTokenService,
         IOtpService<TUser> otpService,
         ITwoFactorClaimService twoFactorClaimService,
-        IAuthifyDbContext context)
+        IAuthifyDbContext context,
+        IRegistrationPolicy? registrationPolicy = null)
     {
+        _registrationPolicy = registrationPolicy;
         _signInManager = signInManager;
         _userManager = userManager;
         _jwtTokenService = jwtTokenService;
@@ -108,6 +111,8 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
         // ==========================================================
         var user = await _userManager.FindByLoginAsync(info.LoginProvider, info.ProviderKey)
                    ?? await CreateOrLinkUserAsync(info);
+        if (user == null)
+            return new RedirectResult("/login?error=registration_closed");
 
 
 
@@ -157,7 +162,7 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
     //    User ERSTELLEN oder EXISTIERENDEN VERKNÜPFEN
     //    (ABER NUR für login/register; NICHT für connect!)
     // =======================================================
-    private async Task<TUser> CreateOrLinkUserAsync(ExternalLoginInfo info)
+    private async Task<TUser?> CreateOrLinkUserAsync(ExternalLoginInfo info)
     {
         var email = info.Principal.FindFirstValue(ClaimTypes.Email);
         if (string.IsNullOrWhiteSpace(email))
@@ -178,6 +183,10 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
         var existingUser = await _userManager.FindByEmailAsync(email);
         if (existingUser == null)
         {
+            // Closed registration: no new account from an external login.
+            if (_registrationPolicy != null && !await _registrationPolicy.IsSelfRegistrationOpenAsync())
+                return null;
+
             existingUser = new TUser
             {
                 UserName = email,

@@ -109,4 +109,13 @@
     <data name="Error_RegisterFailed" xml:space="preserve">
     <value>Register failed.</value>
   </data>
+  <data name="Title_RegistrationClosed" xml:space="preserve">
+    <value>Registration is closed</value>
+  </data>
+  <data name="Text_RegistrationClosed" xml:space="preserve">
+    <value>New accounts are created by an administrator. Ask for an invitation link, or sign in if you already have an account.</value>
+  </data>
+  <data name="Link_ToLogin" xml:space="preserve">
+    <value>Go to sign in</value>
+  </data>
 </root>

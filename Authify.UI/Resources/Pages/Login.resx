@@ -84,4 +84,7 @@
     <data name="Error_LoginFailed" xml:space="preserve">
     <value>Login failed.</value>
   </data>
+  <data name="Error_RegistrationClosed" xml:space="preserve">
+    <value>There is no account for this sign-in, and registration is closed. Ask an administrator for an invitation.</value>
+  </data>
 </root>
