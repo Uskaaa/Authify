@@ -545,4 +545,10 @@ Authify.sln
 
 ---
 
+## License
+
+Authify is source-available under the [PolyForm Shield License 1.0.0](LICENSE.md): you may use, self-host and change it, also commercially for your own work, but not to offer a product that competes with Authify or with a product of the licensor. This is not an OSI open-source license.
+
+---
+
 *This README was automatically generated with the assistance of GitHub Copilot.*

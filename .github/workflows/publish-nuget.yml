@@ -27,6 +27,7 @@ env:
   NUGET_SOURCE: https://nuget.pkg.github.com/Uskaaa/index.json
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  NUGET_ORG_API_KEY: ${{ secrets.NUGET_ORG_API_KEY }}
 
 jobs:
   publish:
@@ -97,6 +98,16 @@ jobs:
             id=$(echo "$name" | sed -E 's/\.[0-9]+\.[0-9]+\.[0-9]+.*$//')
             ver=${name#"$id".}
             echo "| $id | $ver |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      # --- 3b. OPTIONAL: AUCH AUF NUGET.ORG ---
+      # Nur wenn das Repo-Secret NUGET_ORG_API_KEY gesetzt ist (Schluessel auf nuget.org mit Push-Recht
+      # fuer Authify.*). GitHub Packages verlangt auch fuer oeffentliche Pakete einen Token; nuget.org nicht.
+      - name: Push packages to nuget.org
+        if: ${{ env.NUGET_ORG_API_KEY != '' }}
+        run: |
+          for p in $(find . -path '*/bin/Release/*.nupkg' ! -name '*.symbols.nupkg' | sort); do
+            dotnet nuget push "$p" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_ORG_API_KEY" --skip-duplicate
           done
 
       # --- 4. NEUE VERSIONEN INS REPO ZURÜCKSCHREIBEN ---
