@@ -118,11 +118,19 @@
     {
         var uri = NavigationManager.ToAbsoluteUri(NavigationManager.Uri);
         var queryParams = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
-        _returnUrl = queryParams.GetValueOrDefault("returnUrl").ToString();
-        if (string.IsNullOrEmpty(_returnUrl)) _returnUrl = null;
+        var rawReturnUrl = queryParams.GetValueOrDefault("returnUrl").ToString();
+        _returnUrl = IsLocalUrl(rawReturnUrl) ? rawReturnUrl : null;
         _registrationOpen = await DataService.IsSelfRegistrationOpenAsync();
-        if (queryParams.GetValueOrDefault("error").ToString() == "registration_closed")
-            _errorMessage = Loc["Error_RegistrationClosed"];
+        var errorCode = queryParams.GetValueOrDefault("error").ToString();
+        _errorMessage = errorCode switch
+        {
+            "registration_closed" => Loc["Error_RegistrationClosed"],
+            "account_deactivated" => Loc["Error_AccountDeactivated"],
+            "email_not_verified" => Loc["Error_EmailNotVerified"],
+            "account_link_failed" or "add_login_failed" or "external_login_failed" or "external_login_info_null"
+                or "email_claim_missing" or "account_creation_failed" => Loc["Error_ExternalLoginFailed"],
+            _ => _errorMessage
+        };
 
         if (uri.Fragment.Length > 1)
         {
@@ -220,4 +228,7 @@
         var callbackUrl = "/login" + (!string.IsNullOrEmpty(_returnUrl) ? "?returnUrl=" + Uri.EscapeDataString(_returnUrl) : "");
         NavigationManager.NavigateTo($"/auth/external-login?provider=GitHub&returnUrl={Uri.EscapeDataString(callbackUrl)}&mode=login", forceLoad: true);
     }
+
+    private static bool IsLocalUrl(string? url)
+        => !string.IsNullOrEmpty(url) && url[0] == '/' && (url.Length == 1 || (url[1] != '/' && url[1] != '\\'));
 }

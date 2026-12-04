@@ -87,4 +87,13 @@
   <data name="Error_RegistrationClosed" xml:space="preserve">
     <value>There is no account for this sign-in, and registration is closed. Ask an administrator for an invitation.</value>
   </data>
+  <data name="Error_AccountDeactivated" xml:space="preserve">
+    <value>Your account is deactivated. Please contact support.</value>
+  </data>
+  <data name="Error_EmailNotVerified" xml:space="preserve">
+    <value>Your email address is not verified with the external sign-in provider.</value>
+  </data>
+  <data name="Error_ExternalLoginFailed" xml:space="preserve">
+    <value>External sign-in failed. Please try again.</value>
+  </data>
 </root>

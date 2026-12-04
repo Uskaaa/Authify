@@ -143,8 +143,8 @@ else
         _registrationOpen = await DataService.IsSelfRegistrationOpenAsync();
         var uri = NavigationManager.ToAbsoluteUri(NavigationManager.Uri);
         var queryParams = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
-        _returnUrl = queryParams.GetValueOrDefault("returnUrl").ToString();
-        if (string.IsNullOrEmpty(_returnUrl)) _returnUrl = null;
+        var rawReturnUrl = queryParams.GetValueOrDefault("returnUrl").ToString();
+        _returnUrl = IsLocalUrl(rawReturnUrl) ? rawReturnUrl : null;
 
         if (TeamFeature.IsEnabled)
         {
@@ -219,4 +219,7 @@ else
         var callbackUrl = "/register" + (!string.IsNullOrEmpty(_returnUrl) ? "?returnUrl=" + Uri.EscapeDataString(_returnUrl) : "");
         NavigationManager.NavigateTo($"/auth/external-login?provider=GitHub&returnUrl={Uri.EscapeDataString(callbackUrl)}&mode=register", forceLoad: true);
     }
+
+    private static bool IsLocalUrl(string? url)
+        => !string.IsNullOrEmpty(url) && url[0] == '/' && (url.Length == 1 || (url[1] != '/' && url[1] != '\\'));
 }

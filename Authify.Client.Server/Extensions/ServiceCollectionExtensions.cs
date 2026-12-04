@@ -9,6 +9,7 @@ using Authify.Core.Interfaces;
 using Authify.UI.Extensions;
 using Authify.UI.Models.Branding;
 using Authify.UI.Services;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -66,6 +67,7 @@ public static class ServiceCollectionExtensions
             {
                 googleOptions.ClientId = options.GoogleClientId;
                 googleOptions.ClientSecret = options.GoogleClientSecret;
+                googleOptions.ClaimActions.MapJsonKey("email_verified", "email_verified");
             });
         }
 

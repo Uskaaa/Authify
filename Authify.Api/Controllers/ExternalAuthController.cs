@@ -37,7 +37,10 @@ public class ExternalAuthController : ControllerBase
             }
         }
 
-        var redirectUrl = _externalAuthService.GetRedirectUrl(provider, returnUrl, mode);
+        var safeReturnUrl = ExternalAuthHelpers.SanitizeReturnUrl(
+            returnUrl,
+            mode == "connect" ? "/security-settings" : "/");
+        var redirectUrl = _externalAuthService.GetRedirectUrl(provider, safeReturnUrl, mode);
         var props = _externalAuthService.GetAuthProperties(provider, redirectUrl, userId);
 
         return Challenge(props, provider);

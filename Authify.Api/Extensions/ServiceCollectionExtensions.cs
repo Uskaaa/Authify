@@ -5,6 +5,7 @@ using Authify.Application.Interfaces;
 using Authify.Application.Services;
 using Authify.Core.Extensions;
 using Authify.Core.Interfaces;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -106,6 +107,7 @@ public static class ServiceCollectionExtensions
                 googleOptions.ClientSecret = options.GoogleClientSecret;
 
                 googleOptions.SignInScheme = IdentityConstants.ExternalScheme;
+                googleOptions.ClaimActions.MapJsonKey("email_verified", "email_verified");
             });
         }
         

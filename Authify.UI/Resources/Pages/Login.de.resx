@@ -87,4 +87,13 @@
   <data name="Error_RegistrationClosed" xml:space="preserve">
     <value>Zu dieser Anmeldung gibt es kein Konto, und die Registrierung ist geschlossen. Bitte einen Administrator um eine Einladung.</value>
   </data>
+  <data name="Error_AccountDeactivated" xml:space="preserve">
+    <value>Ihr Konto ist deaktiviert. Bitte wenden Sie sich an den Support.</value>
+  </data>
+  <data name="Error_EmailNotVerified" xml:space="preserve">
+    <value>Ihre E-Mail-Adresse ist beim externen Anmelde-Anbieter nicht bestätigt.</value>
+  </data>
+  <data name="Error_ExternalLoginFailed" xml:space="preserve">
+    <value>Externe Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut.</value>
+  </data>
 </root>

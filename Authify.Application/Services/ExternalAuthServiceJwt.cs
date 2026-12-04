@@ -18,6 +18,7 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
     private readonly ITwoFactorClaimService _twoFactorClaimService;
     private readonly IAuthifyDbContext _context;
     private readonly IRegistrationPolicy? _registrationPolicy;
+    private readonly IUserAccountService? _userAccountService;
 
     public ExternalAuthServiceJwt(
         SignInManager<TUser> signInManager,
@@ -26,9 +27,11 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
         IOtpService<TUser> otpService,
         ITwoFactorClaimService twoFactorClaimService,
         IAuthifyDbContext context,
-        IRegistrationPolicy? registrationPolicy = null)
+        IRegistrationPolicy? registrationPolicy = null,
+        IUserAccountService? userAccountService = null)
     {
         _registrationPolicy = registrationPolicy;
+        _userAccountService = userAccountService;
         _signInManager = signInManager;
         _userManager = userManager;
         _jwtTokenService = jwtTokenService;
@@ -40,34 +43,43 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
     public AuthenticationProperties GetAuthProperties(string provider, string redirectUrl, string? userId = null)
     {
         var props = _signInManager.ConfigureExternalAuthenticationProperties(provider, redirectUrl);
-        
+
         if (!string.IsNullOrEmpty(userId))
         {
             props.Items["LoginProviderUserId"] = userId;
         }
-        
+
         return props;
     }
 
     public string GetRedirectUrl(string provider, string? returnUrl, string mode)
-        => $"/auth/externallogin-callback?returnUrl={Uri.EscapeDataString(returnUrl ?? "/")}&mode={mode}";
+    {
+        var fallback = mode == "connect" ? "/security-settings" : "/";
+        var safeReturnUrl = ExternalAuthHelpers.SanitizeReturnUrl(returnUrl, fallback);
+        return $"/auth/externallogin-callback?returnUrl={Uri.EscapeDataString(safeReturnUrl)}&mode={Uri.EscapeDataString(mode)}";
+    }
 
     public async Task<IActionResult> HandleExternalCallbackAsync(string? returnUrl, string mode, string? remoteError)
     {
+        var defaultReturn = mode == "connect" ? "/security-settings" : "/";
+        var safeReturnUrl = ExternalAuthHelpers.SanitizeReturnUrl(returnUrl, defaultReturn);
+        var errorBase = mode == "connect" ? safeReturnUrl : "/login";
+
         if (!string.IsNullOrEmpty(remoteError))
-            return new RedirectResult($"{returnUrl}?error=external_login_failed");
+            return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(errorBase, "error", "external_login_failed"));
 
         var info = await _signInManager.GetExternalLoginInfoAsync();
         if (info == null)
-            return new RedirectResult($"{returnUrl}?error=external_login_info_null");
-
-
+            return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(errorBase, "error", "external_login_info_null"));
 
         // ================================================
         // MODE: CONNECT  →  KEIN USER DARF ERSTELLT WERDEN
         // ================================================
         if (mode == "connect")
         {
+            if (!ExternalAuthHelpers.IsExternalEmailVerified(info.Principal))
+                return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(safeReturnUrl, "error", "email_not_verified"));
+
             string? userId = null;
             if (info.AuthenticationProperties?.Items.TryGetValue("LoginProviderUserId", out var id) == true)
             {
@@ -75,46 +87,52 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
             }
 
             if (string.IsNullOrEmpty(userId))
-                return new RedirectResult($"{returnUrl}?error=user_context_lost");
+                return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(safeReturnUrl, "error", "user_context_lost"));
 
             var currentUser = await _userManager.FindByIdAsync(userId);
             if (currentUser == null)
-                return new RedirectResult($"{returnUrl}?error=user_not_found");
-            
+                return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(safeReturnUrl, "error", "user_not_found"));
+
             var externalEmail = info.Principal.FindFirstValue(ClaimTypes.Email);
 
             if (string.IsNullOrWhiteSpace(externalEmail))
-                return new RedirectResult($"{returnUrl}?error=external_email_missing");
+                return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(safeReturnUrl, "error", "external_email_missing"));
 
             if (!string.Equals(currentUser.Email, externalEmail, StringComparison.OrdinalIgnoreCase))
-            {
-                return new RedirectResult($"{returnUrl}?error=email_mismatch");
-            }
+                return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(safeReturnUrl, "error", "email_mismatch"));
 
             var addLoginRes = await _userManager.AddLoginAsync(currentUser, info);
             if (!addLoginRes.Succeeded)
             {
                 if (addLoginRes.Errors.Any(e => e.Code == "LoginAlreadyAssociated"))
-                    return new RedirectResult($"{returnUrl}?error=provider_already_linked");
-                
-                return new RedirectResult($"{returnUrl}?error=provider_link_failed");
+                    return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(safeReturnUrl, "error", "provider_already_linked"));
+
+                return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam(safeReturnUrl, "error", "provider_link_failed"));
             }
 
-            var redirectUrl = $"{returnUrl}?provider={info.LoginProvider}&key={info.ProviderKey}&display={info.ProviderDisplayName}";
-            return new RedirectResult(redirectUrl);
+            var redirectUrl = ExternalAuthHelpers.AppendQueryParam(safeReturnUrl, "provider", info.LoginProvider);
+            redirectUrl = ExternalAuthHelpers.AppendQueryParam(redirectUrl, "key", info.ProviderKey);
+            redirectUrl = ExternalAuthHelpers.AppendQueryParam(redirectUrl, "display", info.ProviderDisplayName ?? info.LoginProvider);
+            return new LocalRedirectResult(redirectUrl);
         }
-
-
 
         // ==========================================================
         // NORMALER LOGIN / REGISTER FLOW (NICHT CONNECT)
         // ==========================================================
-        var user = await _userManager.FindByLoginAsync(info.LoginProvider, info.ProviderKey)
-                   ?? await CreateOrLinkUserAsync(info);
-        if (user == null)
-            return new RedirectResult("/login?error=registration_closed");
+        var user = await _userManager.FindByLoginAsync(info.LoginProvider, info.ProviderKey);
+        if (user != null)
+        {
+            if (await ExternalAuthHelpers.IsUserDeactivatedAsync(_userAccountService, user.Id))
+                return new LocalRedirectResult("/login?error=account_deactivated");
+        }
+        else
+        {
+            var (resolvedUser, linkError) = await CreateOrLinkUserAsync(info);
+            if (resolvedUser == null)
+                return new LocalRedirectResult(ExternalAuthHelpers.AppendQueryParam("/login", "error", linkError ?? "external_login_failed"));
 
-
+            user = resolvedUser;
+        }
 
         // ======================
         // 2FA
@@ -130,16 +148,12 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
             }
             catch (Exception)
             {
-                return new RedirectResult("/login?error=otp_send_failed");
+                return new LocalRedirectResult("/login?error=otp_send_failed");
             }
-            var otpToken = _otpService.GenerateToken(user.Email, rememberMe: true, method);
+            var otpToken = _otpService.GenerateToken(user.Email!, rememberMe: true, method);
 
-            var redirectUrlOtp =
-                $"/otp?token={otpToken}";
-            return new RedirectResult(redirectUrlOtp);
+            return new LocalRedirectResult($"/otp?token={Uri.EscapeDataString(otpToken)}");
         }
-
-
 
         // ======================
         // TOKEN GENERIEREN
@@ -156,43 +170,33 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
         await _context.RefreshTokens.AddAsync(refresh);
         await _context.SaveChangesAsync();
 
-        var target = string.IsNullOrWhiteSpace(returnUrl) ? "/" : returnUrl;
         var redirectUrlFull =
-            $"{target}#access={Uri.EscapeDataString(jwt)}&refresh={Uri.EscapeDataString(refresh.Token)}&remember=true";
+            $"{safeReturnUrl}#access={Uri.EscapeDataString(jwt)}&refresh={Uri.EscapeDataString(refresh.Token)}&remember=true";
 
-        return new RedirectResult(redirectUrlFull);
+        return new LocalRedirectResult(redirectUrlFull);
     }
-
-
 
     // =======================================================
     //    User ERSTELLEN oder EXISTIERENDEN VERKNÜPFEN
     //    (ABER NUR für login/register; NICHT für connect!)
     // =======================================================
-    private async Task<TUser?> CreateOrLinkUserAsync(ExternalLoginInfo info)
+    private async Task<(TUser? User, string? ErrorCode)> CreateOrLinkUserAsync(ExternalLoginInfo info)
     {
         var email = info.Principal.FindFirstValue(ClaimTypes.Email);
         if (string.IsNullOrWhiteSpace(email))
-            throw new Exception("External login email missing.");
+            return (null, "email_claim_missing");
 
-        var fullName = info.Principal.FindFirstValue(ClaimTypes.Name);
-        var givenName = info.Principal.FindFirstValue(ClaimTypes.GivenName);
-        var surname = info.Principal.FindFirstValue(ClaimTypes.Surname);
+        if (!ExternalAuthHelpers.IsExternalEmailVerified(info.Principal))
+            return (null, "email_not_verified");
 
-        if (string.IsNullOrWhiteSpace(fullName))
-        {
-            if (!string.IsNullOrWhiteSpace(givenName) || !string.IsNullOrWhiteSpace(surname))
-                fullName = $"{givenName} {surname}".Trim();
-            else
-                fullName = email.Split('@')[0];
-        }
+        var fullName = ExternalAuthHelpers.ExtractFullName(info.Principal, email);
 
         var existingUser = await _userManager.FindByEmailAsync(email);
         if (existingUser == null)
         {
             // Closed registration: no new account from an external login.
             if (_registrationPolicy != null && !await _registrationPolicy.IsSelfRegistrationOpenAsync())
-                return null;
+                return (null, "registration_closed");
 
             existingUser = new TUser
             {
@@ -204,13 +208,21 @@ public class ExternalAuthServiceJwt<TUser> : IExternalAuthService
 
             var createRes = await _userManager.CreateAsync(existingUser);
             if (!createRes.Succeeded)
-                throw new Exception("Account creation failed.");
+                return (null, "account_creation_failed");
+        }
+        else
+        {
+            if (await ExternalAuthHelpers.IsUserDeactivatedAsync(_userAccountService, existingUser.Id))
+                return (null, "account_deactivated");
+
+            if (!await ExternalAuthHelpers.PrepareExistingUserForExternalLinkAsync(_userManager, existingUser, fullName))
+                return (null, "account_link_failed");
         }
 
         var addLoginRes = await _userManager.AddLoginAsync(existingUser, info);
         if (!addLoginRes.Succeeded)
-            throw new Exception("Failed to link external login.");
+            return (null, "add_login_failed");
 
-        return existingUser;
+        return (existingUser, null);
     }
 }

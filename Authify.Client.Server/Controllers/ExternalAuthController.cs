@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Authify.Application.Interfaces;
+using Authify.Application.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Authify.Client.Server.Controllers;
@@ -32,7 +33,10 @@ public class ExternalAuthController : Controller
                 return Unauthorized(new { error = "You must be logged in to connect accounts." });
         }
 
-        var redirectUrl = _externalAuthService.GetRedirectUrl(provider, returnUrl, mode);
+        var safeReturnUrl = ExternalAuthHelpers.SanitizeReturnUrl(
+            returnUrl,
+            mode == "connect" ? "/security-settings" : "/");
+        var redirectUrl = _externalAuthService.GetRedirectUrl(provider, safeReturnUrl, mode);
         var props = _externalAuthService.GetAuthProperties(provider, redirectUrl, userId);
 
         return Challenge(props, provider);
