@@ -96,11 +96,20 @@
         var uri = new Uri(NavigationManager.Uri);
         var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
         _request.Token = query.GetValueOrDefault("token")!;
-        _returnUrl = query.GetValueOrDefault("returnUrl").ToString();
-        if (string.IsNullOrEmpty(_returnUrl)) _returnUrl = null;
+        var rawReturnUrl = query.GetValueOrDefault("returnUrl").ToString();
+        _returnUrl = IsLocalReturnUrl(rawReturnUrl) ? rawReturnUrl : null;
 
         StartTimer();
         return base.OnInitializedAsync();
+    }
+
+    private static bool IsLocalReturnUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        if (url.IndexOfAny(['\r', '\n', '\0']) >= 0) return false;
+        if (url[0] != '/') return false;
+        if (url.Length >= 2 && (url[1] == '/' || url[1] == '\\')) return false;
+        return true;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

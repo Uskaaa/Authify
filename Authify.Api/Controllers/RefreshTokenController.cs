@@ -3,6 +3,7 @@ using Authify.Core.Interfaces;
 using Authify.Core.Models;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Authify.Api.Controllers;
@@ -20,39 +21,57 @@ public class RefreshTokenController : ControllerBase
         _context = context;
     }
 
+    [EnableRateLimiting("AuthPolicy")]
     [HttpPost("renew")]
     public async Task<IActionResult> Renew([FromBody] RefreshTokenRequest request)
     {
-        // RefreshToken prüfen
-        var storedToken = await _context.RefreshTokens
-            .FirstOrDefaultAsync(t => t.Token == request.RefreshToken && !t.IsRevoked && t.ExpiresAt > DateTime.UtcNow);
-
-        if (storedToken == null)
+        if (string.IsNullOrWhiteSpace(request.RefreshToken))
             return Unauthorized(new { error = "Invalid or expired refresh token." });
 
-        // Neuen JWT generieren
-        var jwtToken = await _jwtTokenService.GenerateTokenAsync(storedToken.UserId);
+        var storedToken = await _context.RefreshTokens
+            .FirstOrDefaultAsync(t => t.Token == request.RefreshToken);
 
-        bool isNewDevice = storedToken.DeviceInfo != request.DeviceName;
+        if (storedToken == null || storedToken.ExpiresAt <= DateTime.UtcNow)
+            return Unauthorized(new { error = "Invalid or expired refresh token." });
 
-        if (!isNewDevice)
+        // Reuse detection: if a revoked token is replayed, revoke the user's active refresh tokens.
+        if (storedToken.IsRevoked)
         {
-            storedToken.IsRevoked = true; 
+            var activeTokens = await _context.RefreshTokens
+                .Where(t => t.UserId == storedToken.UserId && !t.IsRevoked)
+                .ToListAsync();
+            foreach (var token in activeTokens)
+                token.IsRevoked = true;
+            await _context.SaveChangesAsync();
+            return Unauthorized(new { error = "Invalid or expired refresh token." });
         }
 
+        var isDeactivated = await _context.UserDeactivationRequests
+            .AnyAsync(d => d.UserId == storedToken.UserId && d.IsDeactivated);
+        var isDeleted = await _context.UserDeletionRequests
+            .AnyAsync(d => d.UserId == storedToken.UserId && d.IsDeleted);
+        if (isDeactivated || isDeleted)
+            return Unauthorized(new { error = "Account is not active." });
+
+        string jwtToken;
+        try
+        {
+            jwtToken = await _jwtTokenService.GenerateTokenAsync(storedToken.UserId);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Unauthorized(new { error = "Invalid or expired refresh token." });
+        }
+
+        // Unconditionally rotate the presented refresh token regardless of DeviceName.
+        storedToken.IsRevoked = true;
+
+        var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
         var newRefreshToken =
-            _jwtTokenService.GenerateRefreshToken(storedToken.UserId, request.DeviceName, request.IpAddress,
+            _jwtTokenService.GenerateRefreshToken(storedToken.UserId, request.DeviceName, remoteIp,
                 storedToken.RememberMe);
         await _context.RefreshTokens.AddAsync(newRefreshToken);
         await _context.SaveChangesAsync();
-
-        var refreshTokenRequest = new RefreshTokenRequest
-        {
-            RefreshToken = newRefreshToken.Token,
-            DeviceName = newRefreshToken.DeviceInfo,
-            IpAddress = newRefreshToken.IpAddress,
-            RememberMe = newRefreshToken.RememberMe
-        };
 
         return Ok(new
         {

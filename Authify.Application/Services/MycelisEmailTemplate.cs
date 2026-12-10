@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace Authify.Application.Services;
 
 /// <summary>
@@ -21,34 +23,44 @@ public static class MycelisEmailTemplate
         string actionUrl,
         string? outro = null)
     {
+        var safeTitle = WebUtility.HtmlEncode(title);
+        var safeIntro = WebUtility.HtmlEncode(intro);
+        var safeLabel = WebUtility.HtmlEncode(actionLabel);
+        var validUrl = Uri.TryCreate(actionUrl, UriKind.Absolute, out var parsed)
+            && (parsed.Scheme == Uri.UriSchemeHttps || parsed.Scheme == Uri.UriSchemeHttp)
+            ? actionUrl
+            : "#";
+        var safeUrl = WebUtility.HtmlEncode(validUrl);
+
         var outroBlock = string.IsNullOrWhiteSpace(outro)
             ? string.Empty
-            : $"<p style=\"margin:0 0 24px;color:#9ca3af;font-size:15px;line-height:1.6;\">{outro}</p>";
+            : $"<p style=\"margin:0 0 24px;color:#9ca3af;font-size:15px;line-height:1.6;\">{WebUtility.HtmlEncode(outro)}</p>";
 
         return WrapHtml($"""
-            <h2 style="margin:0 0 16px;color:#fff;font-size:20px;font-weight:600;">{title}</h2>
-            <p style="margin:0 0 24px;color:#d1d5db;font-size:15px;line-height:1.6;">{intro}</p>
+            <h2 style="margin:0 0 16px;color:#fff;font-size:20px;font-weight:600;">{safeTitle}</h2>
+            <p style="margin:0 0 24px;color:#d1d5db;font-size:15px;line-height:1.6;">{safeIntro}</p>
             <div style="margin-top:32px;margin-bottom:24px;">
-              <a href="{actionUrl}" style="display:inline-block;background:{Accent};color:{AccentInk};text-decoration:none;padding:12px 24px;border-radius:8px;font-size:15px;font-weight:600;">
-                {actionLabel}
+              <a href="{safeUrl}" style="display:inline-block;background:{Accent};color:{AccentInk};text-decoration:none;padding:12px 24px;border-radius:8px;font-size:15px;font-weight:600;">
+                {safeLabel}
               </a>
             </div>
             {outroBlock}
             <p style="color:#4b5563;font-size:12px;margin-top:24px;word-break:break-all;">
               If the button doesn't work, use this link:<br>
-              <a href="{actionUrl}" style="color:{Accent};text-decoration:underline;">{actionUrl}</a>
+              <a href="{safeUrl}" style="color:{Accent};text-decoration:underline;">{safeUrl}</a>
             </p>
             """);
     }
 
     public static string BuildOtpEmail(string otp)
     {
+        var safeOtp = WebUtility.HtmlEncode(otp);
         return WrapHtml($"""
             <h2 style="margin:0 0 16px;color:#fff;font-size:20px;font-weight:600;">Verification Code</h2>
             <p style="margin:0 0 24px;color:#9ca3af;font-size:15px;line-height:1.6;">Use the following code to complete your login:</p>
             <div style="background:#111;border:1px solid #2a2a2a;border-radius:12px;padding:24px;margin-bottom:24px;text-align:center;">
               <div style="color:#9ca3af;font-size:13px;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px;">Your Code</div>
-              <div style="color:#fff;font-size:32px;font-weight:700;letter-spacing:6px;">{otp}</div>
+              <div style="color:#fff;font-size:32px;font-weight:700;letter-spacing:6px;">{safeOtp}</div>
             </div>
             <p style="margin:0 0 24px;color:#9ca3af;font-size:14px;line-height:1.6;">
               This code is valid for 10 minutes.

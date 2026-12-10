@@ -71,14 +71,14 @@ public class JwtAuthService<TUser> : IAuthServiceJwt
         // ── Normaler Identity-Login ───────────────────────────────────────────
         var user = await _userManager.FindByEmailAsync(request.UsernameOrEmail);
         if (user == null)
-            return OperationResult<(string, string)?>.Fail("Invalid login attempt.");
+            return OperationResult<(string, string)?>.Fail("Ungültige Anmeldedaten.");
 
         if (!await _userManager.IsEmailConfirmedAsync(user))
-            return OperationResult<(string, string)?>.Fail("Please confirm your E-Mail first.");
+            return OperationResult<(string, string)?>.Fail("Ungültige Anmeldedaten.");
 
         var deactivation = await _userAccountService.GetDeactivationStatusAsync(user.Id);
         if (deactivation.Data != null && deactivation.Data.IsDeactivated)
-            return OperationResult<(string, string)?>.Fail("Your account is deactivated. Please contact support!");
+            return OperationResult<(string, string)?>.Fail("Ungültige Anmeldedaten.");
 
         var resultCheckSignIn = await _signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
         if (resultCheckSignIn.IsLockedOut)
@@ -91,19 +91,40 @@ public class JwtAuthService<TUser> : IAuthServiceJwt
 
     public async Task<OperationResult<(string AccessToken, string RefreshToken)?>> VerifyOtpAsync(OtpVerificationRequest request)
     {
-        var (email, rememberMe, twoFactorMethod) = _otpService.ValidateToken(request.Token);
+        (string email, bool rememberMe, Core.Models.Enums.TwoFactorMethod twoFactorMethod) tokenData;
+        try
+        {
+            tokenData = _otpService.ValidateToken(request.Token);
+        }
+        catch (Exception)
+        {
+            return OperationResult<(string, string)?>.Fail("Invalid or expired OTP token.");
+        }
 
-        var user = await _userManager.FindByEmailAsync(email);
+        var user = await _userManager.FindByEmailAsync(tokenData.email);
         if (user == null)
             return OperationResult<(string, string)?>.Fail("Benutzer nicht gefunden.");
 
-        var isValid = await _otpService.ValidateOtpAsync(user, twoFactorMethod, request.OtpCode);
+        var deactivation = await _userAccountService.GetDeactivationStatusAsync(user.Id);
+        if (deactivation.Data != null && deactivation.Data.IsDeactivated)
+            return OperationResult<(string, string)?>.Fail("Konto ist deaktiviert.");
+
+        if (await _userManager.IsLockedOutAsync(user))
+            return OperationResult<(string, string)?>.Fail("Account ist vorübergehend gesperrt.");
+
+        var isValid = await _otpService.ValidateOtpAsync(user, tokenData.twoFactorMethod, request.OtpCode);
         if (!isValid)
+        {
+            await _userManager.AccessFailedAsync(user);
             return OperationResult<(string, string)?>.Fail("Invalid OTP code.");
+        }
+
+        await _userManager.ResetAccessFailedCountAsync(user);
+        _otpService.ConsumeToken(request.Token);
 
         // JWT + RefreshToken erstellen
         var jwtToken = await _jwtTokenService.GenerateTokenAsync(user.Id);
-        var refreshToken = _jwtTokenService.GenerateRefreshToken(user.Id, request.DeviceName, request.IpAddress ?? "Unknown", rememberMe);
+        var refreshToken = _jwtTokenService.GenerateRefreshToken(user.Id, request.DeviceName, request.IpAddress ?? "Unknown", tokenData.rememberMe);
 
         await _context.RefreshTokens.AddAsync(refreshToken);
         await _context.SaveChangesAsync();
@@ -113,16 +134,30 @@ public class JwtAuthService<TUser> : IAuthServiceJwt
 
     public async Task<OperationResult> ResendOtpAsync(ResendOtpRequest request)
     {
-        // Token validieren (optional, abhängig von deiner Logik)
-        var (email, rememberMe, twoFactorMethod) = _otpService.ValidateToken(request.Token);
+        (string email, bool rememberMe, Core.Models.Enums.TwoFactorMethod twoFactorMethod) tokenData;
+        try
+        {
+            tokenData = _otpService.ValidateToken(request.Token);
+        }
+        catch (Exception)
+        {
+            return OperationResult.Fail("Invalid or expired OTP token.");
+        }
 
-        if (!string.Equals(email, request.UsernameOrEmail, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(tokenData.email, request.UsernameOrEmail, StringComparison.OrdinalIgnoreCase))
             return OperationResult.Fail("Token does not match user.");
 
-        var user = await _userManager.FindByEmailAsync(email);
+        var user = await _userManager.FindByEmailAsync(tokenData.email);
         if (user == null)
-            return OperationResult<(string, string)?>.Fail("Benutzer nicht gefunden.");
-        
+            return OperationResult.Fail("Benutzer nicht gefunden.");
+
+        var enabledMethods = await _twoFactorClaimService.GetAllAsync(user.Id);
+        if (!enabledMethods.Success || enabledMethods.Data == null ||
+            !enabledMethods.Data.Any(m => m.Method == request.TwoFactorMethod && m.IsEnabled))
+        {
+            return OperationResult.Fail("Two-factor method is not enabled for this user.");
+        }
+
         // OTP senden mit gewünschter Methode
         try
         {

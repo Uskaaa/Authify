@@ -164,6 +164,11 @@ public class TwoFactorClaimService<TUser> : ITwoFactorClaimService
         if (user == null)
             return OperationResult<TotpSetupInfo>.Fail("User not found.");
 
+        var totpAlreadyEnabled = await _context.UserTwoFactors
+            .AnyAsync(x => x.UserId == userId && x.Method == TwoFactorMethod.Totp && x.IsEnabled);
+        if (totpAlreadyEnabled)
+            return OperationResult<TotpSetupInfo>.Fail("Authenticator app is already enabled. Remove it before setting up a new secret.");
+
         var unformattedKey = await _userManager.GetAuthenticatorKeyAsync(user);
         if (string.IsNullOrEmpty(unformattedKey))
         {

@@ -7,6 +7,7 @@ using Authify.Core.Interfaces;
 using Authify.Core.Models;
 using Authify.UI.Services;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace Authify.Client.Server.Services;
@@ -22,6 +23,7 @@ public class ServerDataService<TUser> : IAuthifyDataService where TUser : Applic
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<ServerDataService<TUser>> _logger;
     private readonly IRegistrationPolicy? _registrationPolicy;
+    private readonly IConfiguration? _configuration;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -34,9 +36,11 @@ public class ServerDataService<TUser> : IAuthifyDataService where TUser : Applic
         IHttpContextAccessor httpContextAccessor,
         IHttpClientFactory httpClientFactory,
         ILogger<ServerDataService<TUser>> logger,
-        IRegistrationPolicy? registrationPolicy = null)
+        IRegistrationPolicy? registrationPolicy = null,
+        IConfiguration? configuration = null)
     {
         _registrationPolicy = registrationPolicy;
+        _configuration = configuration;
         _userService = userService;
         _userAccountService = userAccountService;
         _userProfileService = userProfileService;
@@ -65,7 +69,7 @@ public class ServerDataService<TUser> : IAuthifyDataService where TUser : Applic
             ?? throw new InvalidOperationException("HTTP context is unavailable.");
 
         var client = _httpClientFactory.CreateClient("AuthifyServerLocal");
-        client.BaseAddress = new Uri($"{httpCtx.Request.Scheme}://{httpCtx.Request.Host}");
+        client.BaseAddress = ResolveTrustedLocalBaseUri(httpCtx);
 
         // Forward the caller's cookies so the controller has auth context if needed
         var existingCookies = httpCtx.Request.Headers.Cookie.ToString();
@@ -76,6 +80,26 @@ public class ServerDataService<TUser> : IAuthifyDataService where TUser : Applic
         }
 
         return client;
+    }
+
+    private Uri ResolveTrustedLocalBaseUri(HttpContext httpCtx)
+    {
+        var internalUrl = _configuration?["App:InternalBaseUrl"];
+        if (!string.IsNullOrWhiteSpace(internalUrl) && Uri.TryCreate(internalUrl, UriKind.Absolute, out var internalUri))
+            return internalUri;
+
+        var configuredDomain = _configuration?["App:Domain"];
+        if (!string.IsNullOrWhiteSpace(configuredDomain) && Uri.TryCreate(configuredDomain, UriKind.Absolute, out var domainUri))
+            return domainUri;
+
+        var host = httpCtx.Request.Host.Host;
+        var isLoopbackHost = string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(host, "127.0.0.1", StringComparison.Ordinal)
+            || string.Equals(host, "::1", StringComparison.Ordinal);
+        if (!isLoopbackHost)
+            throw new InvalidOperationException("Untrusted Host header for internal loopback request.");
+
+        return new Uri($"{httpCtx.Request.Scheme}://{httpCtx.Request.Host}");
     }
 
     private async Task<OperationResult<T>> PostToAuthEndpointAsync<T>(string path, object body)

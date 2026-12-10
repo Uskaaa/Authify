@@ -92,7 +92,10 @@ public class UserProfileService<TUser> : IUserProfileService
             }
         }
 
-        await _userManager.UpdateAsync(user);
+        var updateResult = await _userManager.UpdateAsync(user);
+        if (!updateResult.Succeeded)
+            return OperationResult.Fail(string.Join(", ", updateResult.Errors.Select(e => e.Description)));
+
         await _context.SaveChangesAsync();
 
         return OperationResult.Ok();
@@ -100,6 +103,16 @@ public class UserProfileService<TUser> : IUserProfileService
 
     public async Task<OperationResult> UpdateProfileImageAsync(string userId, ProfileImageUpdateRequest request)
     {
+        if (request.Image != null)
+        {
+            const int maxImageBytes = 2 * 1024 * 1024;
+            if (request.Image.Length == 0 || request.Image.Length > maxImageBytes)
+                return OperationResult.Fail("Profile image must not exceed 2 MB.");
+
+            if (!IsSupportedImageMagicBytes(request.Image))
+                return OperationResult.Fail("Unsupported profile image format. Allowed: PNG, JPEG, GIF, WebP.");
+        }
+
         var profile = await _context.UserProfiles.FirstOrDefaultAsync(p => p.UserId == userId);
         if (profile == null)
         {
@@ -111,6 +124,28 @@ public class UserProfileService<TUser> : IUserProfileService
 
         await _context.SaveChangesAsync();
         return OperationResult.Ok();
+    }
+
+    private static bool IsSupportedImageMagicBytes(byte[] bytes)
+    {
+        if (bytes.Length >= 8 &&
+            bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
+            return true; // PNG
+
+        if (bytes.Length >= 3 &&
+            bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            return true; // JPEG
+
+        if (bytes.Length >= 6 &&
+            bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8')
+            return true; // GIF
+
+        if (bytes.Length >= 12 &&
+            bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F' &&
+            bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P')
+            return true; // WebP
+
+        return false;
     }
 
     public async Task<OperationResult<UserProfileDto>> GetProfileAsync(string userId)

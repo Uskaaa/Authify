@@ -68,14 +68,14 @@ public class CookieAuthService<TUser> : IAuthServiceCookie
         // ── Normaler Identity-Login ───────────────────────────────────────────
         var user = await _userManager.FindByEmailAsync(request.UsernameOrEmail);
         if (user == null)
-            return OperationResult<PendingLoginResult>.Fail("Invalid login attempt.");
+            return OperationResult<PendingLoginResult>.Fail("Ungültige Anmeldedaten!");
 
         if (!await _userManager.IsEmailConfirmedAsync(user))
-            return OperationResult<PendingLoginResult>.Fail("Please confirm your E-Mail first.");
+            return OperationResult<PendingLoginResult>.Fail("Ungültige Anmeldedaten!");
 
         var deactivation = await _userAccountService.GetDeactivationStatusAsync(user.Id);
         if (deactivation.Data != null && deactivation.Data.IsDeactivated)
-            return OperationResult<PendingLoginResult>.Fail("Your account is deactivated. Please contact support!");
+            return OperationResult<PendingLoginResult>.Fail("Ungültige Anmeldedaten!");
 
         // Same as the JWT login: failed attempts count toward the Identity lockout (default 5 attempts, 5 minutes).
         var checkResult = await _signInManager.CheckPasswordSignInAsync(user, request.Password, lockoutOnFailure: true);
@@ -89,20 +89,41 @@ public class CookieAuthService<TUser> : IAuthServiceCookie
 
     public async Task<OperationResult<PendingLoginResult>> ValidateOtpAsync(OtpVerificationRequest request)
     {
-        var (email, rememberMe, method) = _otpService.ValidateToken(request.Token);
+        (string email, bool rememberMe, Core.Models.Enums.TwoFactorMethod method) tokenData;
+        try
+        {
+            tokenData = _otpService.ValidateToken(request.Token);
+        }
+        catch (Exception)
+        {
+            return OperationResult<PendingLoginResult>.Fail("Invalid or expired OTP token.");
+        }
 
-        var user = await _userManager.FindByEmailAsync(email);
+        var user = await _userManager.FindByEmailAsync(tokenData.email);
         if (user == null)
             return OperationResult<PendingLoginResult>.Fail("Benutzer nicht gefunden.");
 
-        var isValid = await _otpService.ValidateOtpAsync(user, method, request.OtpCode);
+        var deactivation = await _userAccountService.GetDeactivationStatusAsync(user.Id);
+        if (deactivation.Data != null && deactivation.Data.IsDeactivated)
+            return OperationResult<PendingLoginResult>.Fail("Konto ist deaktiviert.");
+
+        if (await _userManager.IsLockedOutAsync(user))
+            return OperationResult<PendingLoginResult>.Fail("Account ist vorübergehend gesperrt.");
+
+        var isValid = await _otpService.ValidateOtpAsync(user, tokenData.method, request.OtpCode);
         if (!isValid)
+        {
+            await _userManager.AccessFailedAsync(user);
             return OperationResult<PendingLoginResult>.Fail("Invalid OTP code.");
+        }
+
+        await _userManager.ResetAccessFailedCountAsync(user);
+        _otpService.ConsumeToken(request.Token);
 
         return OperationResult<PendingLoginResult>.Ok(new PendingLoginResult
         {
             UserId = user.Id,
-            IsPersistent = rememberMe
+            IsPersistent = tokenData.rememberMe
         });
     }
 
@@ -151,14 +172,29 @@ public class CookieAuthService<TUser> : IAuthServiceCookie
 
     public async Task<OperationResult> ResendOtpAsync(ResendOtpRequest request)
     {
-        var (email, rememberMe, method) = _otpService.ValidateToken(request.Token);
+        (string email, bool rememberMe, Core.Models.Enums.TwoFactorMethod method) tokenData;
+        try
+        {
+            tokenData = _otpService.ValidateToken(request.Token);
+        }
+        catch (Exception)
+        {
+            return OperationResult.Fail("Invalid or expired OTP token.");
+        }
 
-        if (!string.Equals(email, request.UsernameOrEmail, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(tokenData.email, request.UsernameOrEmail, StringComparison.OrdinalIgnoreCase))
             return OperationResult.Fail("Token does not match user.");
 
-        var user = await _userManager.FindByEmailAsync(email);
+        var user = await _userManager.FindByEmailAsync(tokenData.email);
         if (user == null)
             return OperationResult.Fail("Benutzer nicht gefunden.");
+
+        var enabledMethods = await _twoFactorClaimService.GetAllAsync(user.Id);
+        if (!enabledMethods.Success || enabledMethods.Data == null ||
+            !enabledMethods.Data.Any(m => m.Method == request.TwoFactorMethod && m.IsEnabled))
+        {
+            return OperationResult.Fail("Two-factor method is not enabled for this user.");
+        }
 
         try
         {

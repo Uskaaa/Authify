@@ -410,27 +410,9 @@
     {
         var uri = new Uri(NavigationManager.Uri);
         var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
-        
-        var provider = query.GetValueOrDefault("provider").ToString();
-        var key = query.GetValueOrDefault("key").ToString();
-        var displayName = query.GetValueOrDefault("display").ToString();
         var error = query.GetValueOrDefault("error").ToString();
 
-        if (!string.IsNullOrEmpty(provider) && !string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(displayName))
-        {
-            var externalProvider = new ConnectExternalLoginRequest
-            {
-                LoginProvider = provider,
-                ProviderKey = key,
-                ProviderDisplayName = displayName
-            };
-            
-            var result = await DataService.ConnectProviderAsync(externalProvider);
-            
-            if (result.Success)
-                NavigationManager.NavigateTo("/security-settings", replace: true);
-        }
-        else if (!string.IsNullOrEmpty(error))
+        if (!string.IsNullOrEmpty(error))
         {
             ShowNotification(Loc["Msg_ConnectFailed"], "auth-bg-red-500");
         }

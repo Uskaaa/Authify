@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using Authify.Application.Data;
 using Authify.Core.Common;
 using Authify.Core.Interfaces;
@@ -6,6 +8,7 @@ using Authify.Core.Models.Teams;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Novell.Directory.Ldap;
 
 namespace Authify.Application.Services;
@@ -17,24 +20,36 @@ public class LdapService<TUser> : ILdapService
     private readonly ITeamDbContext _teamDb;
     private readonly UserManager<TUser> _userManager;
     private readonly IDataProtector _protector;
+    private readonly bool _allowPrivateNetwork;
 
     private const string ProtectorPurpose = "Authify.Ldap.BindPassword";
 
+    private static readonly HashSet<string> BlockedPublicDomains = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+        "yahoo.com", "yahoo.de", "icloud.com", "me.com", "mac.com",
+        "proton.me", "protonmail.com", "pm.me",
+        "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "web.de", "t-online.de", "aol.com"
+    };
+
     public LdapService(ILdapDbContext db, ITeamDbContext teamDb,
-        UserManager<TUser> userManager, IDataProtectionProvider dataProtectionProvider)
+        UserManager<TUser> userManager, IDataProtectionProvider dataProtectionProvider,
+        IConfiguration? config = null)
     {
         _db = db;
         _teamDb = teamDb;
         _userManager = userManager;
         _protector = dataProtectionProvider.CreateProtector(ProtectorPurpose);
+        _allowPrivateNetwork = string.Equals(config?["Ldap:AllowPrivateNetwork"], "true", StringComparison.OrdinalIgnoreCase);
     }
 
     // ── Konfiguration abrufen ────────────────────────────────────────────────
 
     public async Task<LdapConfiguration?> GetConfigurationForDomainAsync(string domain)
     {
+        var normalizedDomain = domain.ToLowerInvariant().Trim();
         return await _db.LdapConfigurations
-            .FirstOrDefaultAsync(c => c.Domain == domain && c.IsEnabled);
+            .FirstOrDefaultAsync(c => c.Domain == normalizedDomain && c.IsEnabled);
     }
 
     public async Task<OperationResult<List<LdapConfigurationDto>>> GetConfigurationsForTeamAsync(string teamId)
@@ -52,16 +67,20 @@ public class LdapService<TUser> : ILdapService
     public async Task<OperationResult<LdapConfigurationDto>> CreateConfigurationAsync(
         string teamId, CreateLdapConfigurationRequest request)
     {
+        var normalizedDomain = request.Domain.ToLowerInvariant().Trim();
+        if (string.IsNullOrWhiteSpace(normalizedDomain) || !normalizedDomain.Contains('.') || BlockedPublicDomains.Contains(normalizedDomain))
+            return OperationResult<LdapConfigurationDto>.Fail("Diese Domain kann nicht für LDAP-SSO registriert werden.");
+
         var domainExists = await _db.LdapConfigurations
-            .AnyAsync(c => c.TeamId == teamId && c.Domain == request.Domain);
+            .AnyAsync(c => c.Domain == normalizedDomain);
         if (domainExists)
             return OperationResult<LdapConfigurationDto>.Fail(
-                $"Für die Domain '{request.Domain}' existiert bereits eine LDAP-Konfiguration in diesem Team.");
+                $"Für die Domain '{normalizedDomain}' existiert bereits eine LDAP-Konfiguration.");
 
         var config = new LdapConfiguration
         {
             TeamId = teamId,
-            Domain = request.Domain.ToLowerInvariant().Trim(),
+            Domain = normalizedDomain,
             Host = request.Host,
             Port = request.Port,
             UseSsl = request.UseSsl,
@@ -94,17 +113,21 @@ public class LdapService<TUser> : ILdapService
         if (config == null)
             return OperationResult<LdapConfigurationDto>.Fail("LDAP-Konfiguration nicht gefunden.");
 
-        // Domain-Duplikat prüfen (nur wenn Domain geändert)
-        if (!string.Equals(config.Domain, request.Domain, StringComparison.OrdinalIgnoreCase))
+        var normalizedDomain = request.Domain.ToLowerInvariant().Trim();
+        if (string.IsNullOrWhiteSpace(normalizedDomain) || !normalizedDomain.Contains('.') || BlockedPublicDomains.Contains(normalizedDomain))
+            return OperationResult<LdapConfigurationDto>.Fail("Diese Domain kann nicht für LDAP-SSO registriert werden.");
+
+        // Global domain uniqueness across all teams
+        if (!string.Equals(config.Domain, normalizedDomain, StringComparison.OrdinalIgnoreCase))
         {
             var domainExists = await _db.LdapConfigurations
-                .AnyAsync(c => c.TeamId == teamId && c.Domain == request.Domain && c.Id != configId);
+                .AnyAsync(c => c.Domain == normalizedDomain && c.Id != configId);
             if (domainExists)
                 return OperationResult<LdapConfigurationDto>.Fail(
-                    $"Für die Domain '{request.Domain}' existiert bereits eine LDAP-Konfiguration in diesem Team.");
+                    $"Für die Domain '{normalizedDomain}' existiert bereits eine LDAP-Konfiguration.");
         }
 
-        config.Domain = request.Domain.ToLowerInvariant().Trim();
+        config.Domain = normalizedDomain;
         config.Host = request.Host;
         config.Port = request.Port;
         config.UseSsl = request.UseSsl;
@@ -144,8 +167,69 @@ public class LdapService<TUser> : ILdapService
 
     // ── LDAP Test-Verbindung ─────────────────────────────────────────────────
 
+    private async Task<string?> ValidateLdapTargetAsync(string host, int port)
+    {
+        if (port is <= 0 or > 65535)
+            return "Ungültiger LDAP-Port.";
+        if (string.IsNullOrWhiteSpace(host))
+            return "Kein LDAP-Host angegeben.";
+
+        if (_allowPrivateNetwork)
+            return null;
+
+        var trimmed = host.Trim().TrimEnd('.').ToLowerInvariant();
+        if (trimmed is "localhost" || trimmed.EndsWith(".local", StringComparison.Ordinal) || trimmed.EndsWith(".internal", StringComparison.Ordinal))
+            return "Interne oder private LDAP-Hosts sind nicht erlaubt.";
+
+        IPAddress[] addresses;
+        try
+        {
+            if (IPAddress.TryParse(trimmed, out var literal))
+                addresses = [literal];
+            else
+                addresses = await Dns.GetHostAddressesAsync(trimmed);
+        }
+        catch
+        {
+            return "LDAP-Host konnte nicht aufgelöst werden.";
+        }
+
+        if (addresses.Length == 0 || addresses.Any(IsPrivateOrReservedIp))
+            return "Interne oder private LDAP-IP-Adressen sind nicht erlaubt.";
+
+        return null;
+    }
+
+    private static bool IsPrivateOrReservedIp(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip) || IPAddress.Any.Equals(ip) || IPAddress.IPv6Any.Equals(ip) || IPAddress.IPv6None.Equals(ip))
+            return true;
+
+        var bytes = ip.GetAddressBytes();
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return bytes[0] == 10
+                || bytes[0] == 127
+                || bytes[0] == 0
+                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                || (bytes[0] == 192 && bytes[1] == 168)
+                || (bytes[0] == 169 && bytes[1] == 254)
+                || (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127);
+        }
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            return ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal || (bytes[0] & 0xfe) == 0xfc;
+        }
+        return true;
+    }
+
     public async Task<LdapTestConnectionResult> TestConnectionAsync(string teamId, LdapTestConnectionRequest request)
     {
+        var hostValidationError = await ValidateLdapTargetAsync(request.Host, request.Port);
+        if (hostValidationError != null)
+            return LdapTestConnectionResult.Fail(hostValidationError);
+
         string bindPassword;
 
         if (!string.IsNullOrWhiteSpace(request.BindPassword))
@@ -158,6 +242,16 @@ public class LdapService<TUser> : ILdapService
                 .FirstOrDefaultAsync(c => c.Id == request.ExistingConfigId && c.TeamId == teamId);
             if (existing == null)
                 return LdapTestConnectionResult.Fail("Konfiguration nicht gefunden.");
+
+            // Never send stored credentials to a modified host/port/bindDn or downgraded TLS config.
+            if (!string.Equals(existing.Host, request.Host, StringComparison.OrdinalIgnoreCase)
+                || existing.Port != request.Port
+                || !string.Equals(existing.BindDn, request.BindDn, StringComparison.Ordinal)
+                || (existing.UseSsl && !request.UseSsl))
+            {
+                return LdapTestConnectionResult.Fail("Bei Änderung von Host, Port, Bind-DN oder TLS muss das Bind-Passwort neu angegeben werden.");
+            }
+
             try { bindPassword = _protector.Unprotect(existing.BindPasswordEncrypted); }
             catch { return LdapTestConnectionResult.Fail("Gespeichertes Passwort konnte nicht entschlüsselt werden."); }
         }
@@ -193,11 +287,11 @@ public class LdapService<TUser> : ILdapService
             }
             catch (LdapException ex)
             {
-                return LdapTestConnectionResult.Fail($"LDAP-Fehler ({ex.ResultCode}): {ex.Message}");
+                return LdapTestConnectionResult.Fail($"LDAP-Verbindungstest fehlgeschlagen ({ex.ResultCode}).");
             }
-            catch (Exception ex)
+            catch
             {
-                return LdapTestConnectionResult.Fail($"Verbindungsfehler: {ex.Message}");
+                return LdapTestConnectionResult.Fail("LDAP-Verbindungstest fehlgeschlagen.");
             }
         });
     }
@@ -207,6 +301,13 @@ public class LdapService<TUser> : ILdapService
     public async Task<(bool Success, string? DisplayName, string? ErrorMessage)> AuthenticateAsync(
         string email, string password, LdapConfiguration config)
     {
+        if (string.IsNullOrEmpty(password))
+            return (false, null, "Ungültige Anmeldedaten.");
+
+        var hostValidationError = await ValidateLdapTargetAsync(config.Host, config.Port);
+        if (hostValidationError != null)
+            return (false, null, "LDAP-Server nicht erreichbar.");
+
         string bindPassword;
         try { bindPassword = _protector.Unprotect(config.BindPasswordEncrypted); }
         catch { return (false, null, "LDAP-Konfiguration konnte nicht geladen werden."); }
@@ -250,13 +351,9 @@ public class LdapService<TUser> : ILdapService
             {
                 return (false, null, "Ungültige Anmeldedaten.");
             }
-            catch (LdapException ex)
+            catch
             {
-                return (false, null, $"LDAP-Fehler ({ex.ResultCode}): {ex.Message}");
-            }
-            catch (Exception ex)
-            {
-                return (false, null, $"Verbindungsfehler: {ex.Message}");
+                return (false, null, "LDAP-Authentifizierung fehlgeschlagen.");
             }
         });
     }
@@ -302,15 +399,13 @@ public class LdapService<TUser> : ILdapService
         var existing = await _userManager.FindByEmailAsync(email);
         if (existing != null)
         {
-            // Sicherstellen dass das LDAP-Flag gesetzt ist
-            if (!existing.IsLdapUser)
+            // Never silently take over an existing non-LDAP user or LDAP user bound to another domain/team.
+            if (!existing.IsLdapUser || !string.Equals(existing.LdapDomain, config.Domain, StringComparison.OrdinalIgnoreCase))
             {
-                existing.IsLdapUser = true;
-                existing.LdapDomain = config.Domain;
-                await _userManager.UpdateAsync(existing);
+                return OperationResult<string>.Fail(
+                    "Ein bestehendes Konto mit dieser E-Mail-Adresse kann nicht automatisch über LDAP übernommen werden.");
             }
 
-            // Team-Mitgliedschaft sicherstellen
             await EnsureTeamMemberAsync(existing.Id, config.TeamId);
             return OperationResult<string>.Ok(existing.Id);
         }

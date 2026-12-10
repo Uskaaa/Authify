@@ -8,4 +8,5 @@ public interface IOtpService<TUser>
     Task<bool> ValidateOtpAsync(TUser user, TwoFactorMethod method, string otpCode);
     string GenerateToken(string email, bool rememberMe, TwoFactorMethod method);
     (string email, bool rememberMe, TwoFactorMethod method) ValidateToken(string token);
+    void ConsumeToken(string token) { }
 }

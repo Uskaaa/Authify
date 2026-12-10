@@ -78,6 +78,15 @@ public static class ServiceCollectionExtensions
                 githubOptions.ClientId = options.GitHubClientId;
                 githubOptions.ClientSecret = options.GitHubClientSecret;
                 githubOptions.Scope.Add("user:email");
+                githubOptions.Events.OnCreatingTicket = ctx =>
+                {
+                    if (!string.IsNullOrEmpty(ctx.Identity?.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value)
+                        && ctx.Identity.FindFirst("email_verified") == null)
+                    {
+                        ctx.Identity.AddClaim(new System.Security.Claims.Claim("email_verified", "true"));
+                    }
+                    return Task.CompletedTask;
+                };
             });
         }
 

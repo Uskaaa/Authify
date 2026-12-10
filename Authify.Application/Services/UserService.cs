@@ -4,6 +4,7 @@ using Authify.Core.Extensions;
 using Authify.Core.Interfaces;
 using Authify.Core.Models;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Authify.Application.Services;
@@ -17,12 +18,15 @@ public class UserService<TUser> : IUserService
     private readonly IEnumerable<IUserRegistrationHook> _registrationHooks;
     private readonly ILogger<UserService<TUser>> _logger;
     private readonly IRegistrationPolicy? _registrationPolicy;
+    private readonly IAuthifyDbContext? _context;
 
     public UserService(UserManager<TUser> userManager, IEmailSender emailSender,
         InfrastructureOptions infrastructureOptions, IEnumerable<IUserRegistrationHook> registrationHooks, ILogger<UserService<TUser>> logger,
-        IRegistrationPolicy? registrationPolicy = null)
+        IRegistrationPolicy? registrationPolicy = null,
+        IAuthifyDbContext? context = null)
     {
         _registrationPolicy = registrationPolicy;
+        _context = context;
         _userManager = userManager;
         _emailSender = emailSender;
         _infrastructureOptions = infrastructureOptions;
@@ -153,13 +157,14 @@ public class UserService<TUser> : IUserService
     {
         var user = await _userManager.FindByEmailAsync(request.Email);
         if (user == null)
-            return OperationResult.Fail("User not found.");
+            return OperationResult.Fail("Invalid password reset request.");
 
         var result = await _userManager.ResetPasswordAsync(user, request.Token, request.NewPassword);
+        if (!result.Succeeded)
+            return OperationResult.Fail(string.Join(", ", result.Errors.Select(e => e.Description)));
 
-        return result.Succeeded
-            ? OperationResult.Ok()
-            : OperationResult.Fail(string.Join(", ", result.Errors.Select(e => e.Description)));
+        await InvalidateSessionsOnPasswordChangeAsync(user);
+        return OperationResult.Ok();
     }
 
     public async Task<OperationResult> ChangePasswordAsync(string userId, ChangePasswordRequest request)
@@ -169,9 +174,26 @@ public class UserService<TUser> : IUserService
             return OperationResult.Fail("User not found.");
 
         var result = await _userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
+        if (!result.Succeeded)
+            return OperationResult.Fail(string.Join(", ", result.Errors.Select(e => e.Description)));
 
-        return result.Succeeded
-            ? OperationResult.Ok()
-            : OperationResult.Fail(string.Join(", ", result.Errors.Select(e => e.Description)));
+        await InvalidateSessionsOnPasswordChangeAsync(user);
+        return OperationResult.Ok();
+    }
+
+    private async Task InvalidateSessionsOnPasswordChangeAsync(TUser user)
+    {
+        await _userManager.UpdateSecurityStampAsync(user);
+        if (_context == null) return;
+
+        var activeRefreshTokens = await _context.RefreshTokens
+            .Where(t => t.UserId == user.Id && !t.IsRevoked)
+            .ToListAsync();
+        if (activeRefreshTokens.Count > 0)
+        {
+            foreach (var token in activeRefreshTokens)
+                token.IsRevoked = true;
+            await _context.SaveChangesAsync();
+        }
     }
 }

@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text;
 using Authify.Core.Interfaces;
 using Authify.Core.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
@@ -30,6 +33,7 @@ public class OidcProviderController : ControllerBase
 
     private static readonly RSA _rsa = RSA.Create(2048);
     private static readonly RsaSecurityKey _rsaKey = new RsaSecurityKey(_rsa) { KeyId = "privateai-key-1" };
+    private static readonly ConcurrentDictionary<string, OidcSessionData> _authCodes = new();
 
     public OidcProviderController(
         IConfiguration config,
@@ -86,7 +90,11 @@ public class OidcProviderController : ControllerBase
     [HttpGet("authorize")]
     public IActionResult Authorize([FromQuery] string? redirect_uri, [FromQuery] string? state, [FromQuery] string? client_id, [FromQuery] string? nonce)
     {
-        var html = $@"
+        Response.Headers["X-Frame-Options"] = "DENY";
+        Response.Headers["Content-Security-Policy"] =
+            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'";
+
+        var html = @"
         <!DOCTYPE html>
         <html lang='en'>
         <head>
@@ -94,48 +102,44 @@ public class OidcProviderController : ControllerBase
             <meta name='viewport' content='width=device-width, initial-scale=1'>
             <title>Authenticating...</title>
             <script>
-                // Theme: dark = default, light = [data-theme=""light""]
-                function resolveTheme() {{
+                function resolveTheme() {
                     var saved = localStorage.getItem('color-theme');
                     if (saved) return saved;
                     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-                }}
+                }
 
-                window.applyTheme = function () {{
+                window.applyTheme = function () {
                     document.documentElement.dataset.theme = resolveTheme();
-                }};
+                };
 
-                window.toggleTheme = function () {{
+                window.toggleTheme = function () {
                     var current = document.documentElement.dataset.theme;
                     var next = current === 'light' ? 'dark' : 'light';
                     document.documentElement.dataset.theme = next;
                     localStorage.setItem('color-theme', next);
-                }};
+                };
 
-                // Run once before CSS is parsed to avoid theme flash on first paint.
                 window.applyTheme();
-
-                // Re-apply after enhanced navigation updates page content without full reload.
                 document.addEventListener('enhancedload', window.applyTheme);
             </script>
             <style>
-                :root {{
+                :root {
                     --bg: #101214;
                     --bg-surface: #171a1f;
                     --text-primary: #f5f7fb;
                     --text-secondary: #c2c9d4;
                     --text-muted: #9aa3b2;
                     --border: rgba(255, 255, 255, 0.16);
-                }}
-                [data-theme='light'] {{
+                }
+                [data-theme='light'] {
                     --bg: #F5F5F2;
                     --bg-surface: #FFFFFF;
                     --text-primary: #0A0A0A;
                     --text-secondary: #666666;
                     --text-muted: #AAAAAA;
                     --border: rgba(0, 0, 0, 0.08);
-                }}
-                body {{
+                }
+                body {
                     display: flex;
                     justify-content: center;
                     align-items: center;
@@ -145,8 +149,8 @@ public class OidcProviderController : ControllerBase
                     background: var(--bg);
                     color: var(--text-primary);
                     font-family: 'DM Sans', ui-sans-serif, system-ui, sans-serif;
-                }}
-                .container {{
+                }
+                .container {
                     text-align: center;
                     background: var(--bg-surface);
                     border: 1px solid var(--border);
@@ -154,27 +158,27 @@ public class OidcProviderController : ControllerBase
                     padding: 2rem 2.5rem;
                     min-width: min(100%, 360px);
                     box-shadow: 0 8px 40px rgba(0, 0, 0, 0.2);
-                }}
-                .brand {{
+                }
+                .brand {
                     margin: 0 0 10px;
                     font-size: 12px;
                     letter-spacing: 0.08em;
                     text-transform: uppercase;
                     color: var(--text-muted);
-                }}
-                h3 {{
+                }
+                h3 {
                     margin: 0;
                     font-family: 'Syne', 'DM Sans', sans-serif;
                     font-size: 24px;
                     font-weight: 600;
                     color: var(--text-primary);
-                }}
-                p {{
+                }
+                p {
                     margin: 8px 0 0;
                     font-size: 14px;
                     color: var(--text-secondary);
-                }}
-                .loader {{
+                }
+                .loader {
                     border: 3px solid var(--border);
                     border-top-color: var(--text-primary);
                     border-radius: 50%;
@@ -182,8 +186,8 @@ public class OidcProviderController : ControllerBase
                     height: 32px;
                     animation: spin 1s linear infinite;
                     margin: 0 auto 16px;
-                }}
-                @keyframes spin {{ 0% {{ transform: rotate(0deg); }} 100% {{ transform: rotate(360deg); }} }}
+                }
+                @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
             </style>
         </head>
         <body>
@@ -195,17 +199,12 @@ public class OidcProviderController : ControllerBase
             </div>
 
             <script>
-                function redirectToLogin() {{
+                function redirectToLogin() {
                     const currentUrl = encodeURIComponent(window.location.href);
                     window.location.replace('/login?returnUrl=' + currentUrl);
-                }}
+                }
 
-                // mycelis_change - a rejected client_id (403) or any other server error used to be
-                // swallowed and treated the same as not-logged-in-yet, bouncing back to /login. If
-                // the user was already logged in, that bounce lands right back here and repeats
-                // forever, which just looks like a stuck/blank page with no indication of what is wrong.
-                // Only a 401 (missing/expired session) is actually fixed by logging in again.
-                function showError(message) {{
+                function showError(message) {
                     var container = document.querySelector('.container');
                     if (!container) return;
                     container.innerHTML = '';
@@ -219,41 +218,49 @@ public class OidcProviderController : ControllerBase
                     container.appendChild(brand);
                     container.appendChild(h3);
                     container.appendChild(p);
-                }}
+                }
 
                 let token = localStorage.getItem('auth_access_token');
 
-                if (!token) {{
+                if (!token) {
                     redirectToLogin();
-                }} else {{
+                } else {
                     token = token.replace(/^""|""$/g, '');
+                    const params = new URLSearchParams(window.location.search);
+                    const apiParams = new URLSearchParams({
+                        redirect_uri: params.get('redirect_uri') || '',
+                        state: params.get('state') || '',
+                        client_id: params.get('client_id') || '',
+                        nonce: params.get('nonce') || '',
+                        code_challenge: params.get('code_challenge') || '',
+                        code_challenge_method: params.get('code_challenge_method') || ''
+                    });
+                    const apiUrl = '/oidc/authorize-api?' + apiParams.toString();
 
-                    const apiUrl = `/oidc/authorize-api?redirect_uri=${{encodeURIComponent('{redirect_uri ?? ""}')}}&state=${{encodeURIComponent('{state ?? ""}')}}&client_id=${{encodeURIComponent('{client_id ?? ""}')}}&nonce=${{encodeURIComponent('{nonce ?? ""}')}}`;
-
-                    fetch(apiUrl, {{
+                    fetch(apiUrl, {
                         method: 'GET',
-                        headers: {{ 'Authorization': 'Bearer ' + token }}
-                    }})
-                    .then(response => {{
-                        if (response.status === 401) {{
+                        headers: { 'Authorization': 'Bearer ' + token }
+                    })
+                    .then(response => {
+                        if (response.status === 401) {
                             redirectToLogin();
                             return null;
-                        }}
-                        if (!response.ok) {{
-                            return response.text().then(text => {{
+                        }
+                        if (!response.ok) {
+                            return response.text().then(text => {
                                 throw new Error(text || ('Request failed (' + response.status + ')'));
-                            }});
-                        }}
+                            });
+                        }
                         return response.json();
-                    }})
-                    .then(data => {{
+                    })
+                    .then(data => {
                         if (!data) return;
                         window.location.replace(data.redirectUrl);
-                    }})
-                    .catch(error => {{
+                    })
+                    .catch(error => {
                         showError(error && error.message ? error.message : 'Sign-in failed.');
-                    }});
-                }}
+                    });
+                }
             </script>
         </body>
         </html>";
@@ -262,43 +269,63 @@ public class OidcProviderController : ControllerBase
     }
 
     [Authorize(AuthenticationSchemes = "Bearer")]
-    [HttpGet("authorize-api")] 
+    [HttpGet("authorize-api")]
     public async Task<IActionResult> AuthorizeApi(
-        [FromQuery] string? redirect_uri, 
-        [FromQuery] string? state, 
+        [FromQuery] string? redirect_uri,
+        [FromQuery] string? state,
         [FromQuery] string? nonce,
-        [FromQuery] string? client_id)
+        [FromQuery] string? client_id,
+        [FromQuery] string? code_challenge = null,
+        [FromQuery] string? code_challenge_method = null)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        
-        if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(redirect_uri) || string.IsNullOrEmpty(client_id)) 
+
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(redirect_uri) || string.IsNullOrEmpty(client_id))
             return BadRequest("Fehlende Parameter.");
 
-        // The code issued below is exchanged at /oidc/token for a full access token (and, for the CLI, a PAT)
-        // without any client secret check, so whoever receives the redirect effectively receives the
-        // user's session. The redirect target therefore has to be validated, not just the client_id.
-        if (!Uri.TryCreate(redirect_uri, UriKind.Absolute, out var redirectUri))
+        if (!Uri.TryCreate(redirect_uri, UriKind.Absolute, out var redirectUri)
+            || (redirectUri.Scheme != Uri.UriSchemeHttps && redirectUri.Scheme != Uri.UriSchemeHttp))
             return BadRequest("Ungültige redirect_uri.");
+
+        if (!string.IsNullOrEmpty(code_challenge)
+            && !string.Equals(code_challenge_method, "S256", StringComparison.OrdinalIgnoreCase))
+            return BadRequest("Nur PKCE code_challenge_method=S256 wird unterstützt.");
 
         if (!await IsClientAccessAllowedAsync(userId, client_id, redirectUri))
         {
             return StatusCode(403, "Zugriff verweigert! Du bist nicht der Besitzer oder Mitglied des Teams dieser Instanz.");
         }
-        
-        var code = Guid.NewGuid().ToString("N");
-        
-        var sessionData = new OidcSessionData { UserId = userId, Nonce = nonce, ClientId = client_id };
-        _cache.Set(code, sessionData, TimeSpan.FromMinutes(5));
 
-        var targetUrl = $"{redirect_uri}?code={code}&state={state}";
-        
+        // Opportunistic purge of expired codes
+        var now = DateTime.UtcNow;
+        foreach (var kv in _authCodes)
+        {
+            if (kv.Value.ExpiresAt <= now)
+                _authCodes.TryRemove(kv.Key, out _);
+        }
+
+        var code = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        _authCodes[code] = new OidcSessionData
+        {
+            UserId = userId,
+            Nonce = nonce,
+            ClientId = client_id,
+            RedirectUri = redirect_uri,
+            CodeChallenge = string.IsNullOrWhiteSpace(code_challenge) ? null : code_challenge,
+            CodeChallengeMethod = string.IsNullOrWhiteSpace(code_challenge_method) ? null : code_challenge_method,
+            ExpiresAt = now.AddMinutes(5)
+        };
+
+        var queryParams = new Dictionary<string, string?> { ["code"] = code };
+        if (!string.IsNullOrEmpty(state))
+            queryParams["state"] = state;
+
+        var targetUrl = QueryHelpers.AddQueryString(redirect_uri, queryParams);
         return Ok(new { redirectUrl = targetUrl });
     }
 
     private async Task<bool> IsClientAccessAllowedAsync(string userId, string clientId, Uri redirectUri)
     {
-        // mycelis_change - the CLI's fixed client_id is valid for any authenticated user, but only with a
-        // loopback redirect (its local callback listener) - never an arbitrary external host.
         if (clientId == CliClientId)
             return redirectUri.IsLoopback && redirectUri.Scheme == Uri.UriSchemeHttp;
 
@@ -308,7 +335,15 @@ public class OidcProviderController : ControllerBase
             if (decision.HasValue) return decision.Value;
         }
 
-        // Default: client_id must belong to the user's personal or team scope.
+        // Fail closed for arbitrary redirect_uris unless explicitly allowlisted in configuration
+        var allowedOrigins = _config.GetSection("Oidc:AllowedRedirectOrigins").Get<string[]>();
+        if (allowedOrigins == null || allowedOrigins.Length == 0)
+            return false;
+
+        var origin = $"{redirectUri.Scheme}://{redirectUri.Authority}".ToLowerInvariant();
+        if (!allowedOrigins.Any(o => string.Equals(o.TrimEnd('/'), origin, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
         if (clientId == $"mycelis-client-{userId}") return true;
 
         var teamResult = await _teamService.GetTeamByMemberAsync(userId);
@@ -316,19 +351,53 @@ public class OidcProviderController : ControllerBase
     }
 
     [HttpPost("token")]
-    public async Task<IActionResult> Token([FromForm] string code)
+    public async Task<IActionResult> Token(
+        [FromForm] string code,
+        [FromForm] string? client_id = null,
+        [FromForm] string? redirect_uri = null,
+        [FromForm] string? code_verifier = null)
     {
-        if (!_cache.TryGetValue(code, out OidcSessionData? sessionData) || sessionData == null)
+        if (string.IsNullOrWhiteSpace(code) || !_authCodes.TryRemove(code, out var sessionData))
             return BadRequest(new { error = "invalid_grant" });
-        
-        _cache.Remove(code); 
+
+        if (sessionData.ExpiresAt <= DateTime.UtcNow)
+            return BadRequest(new { error = "invalid_grant" });
+
+        if (!string.IsNullOrEmpty(client_id) && !string.Equals(client_id, sessionData.ClientId, StringComparison.Ordinal))
+            return BadRequest(new { error = "invalid_grant" });
+
+        if (!string.IsNullOrEmpty(redirect_uri) && !string.Equals(redirect_uri, sessionData.RedirectUri, StringComparison.Ordinal))
+            return BadRequest(new { error = "invalid_grant" });
+
+        if (!string.IsNullOrEmpty(sessionData.CodeChallenge))
+        {
+            if (string.IsNullOrEmpty(code_verifier))
+                return BadRequest(new { error = "invalid_grant" });
+
+            var hash = SHA256.HashData(Encoding.ASCII.GetBytes(code_verifier));
+            var computedChallenge = WebEncoders.Base64UrlEncode(hash);
+            if (!CryptographicOperations.FixedTimeEquals(
+                    Encoding.ASCII.GetBytes(computedChallenge),
+                    Encoding.ASCII.GetBytes(sessionData.CodeChallenge)))
+            {
+                return BadRequest(new { error = "invalid_grant" });
+            }
+        }
 
         var userId = sessionData.UserId;
         var nonce = sessionData.Nonce;
         var clientId = sessionData.ClientId ?? "mycelis-client";
 
         // 1. Access Token
-        var accessToken = await _jwtService.GenerateTokenAsync(userId);
+        string accessToken;
+        try
+        {
+            accessToken = await _jwtService.GenerateTokenAsync(userId);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return BadRequest(new { error = "invalid_grant" });
+        }
         
         // 2. ID Token (RS256 Token für OpenWebUI)
         var domain = _config["App:Domain"] ?? "http://localhost:5220";
@@ -397,7 +466,7 @@ public class OidcProviderController : ControllerBase
         {
             access_token = accessToken,
             token_type = "Bearer",
-            expires_in = 3600,
+            expires_in = 1800,
             id_token = tokenHandler.WriteToken(idToken),
             pat = cliPat // mycelis_change
         });
@@ -410,6 +479,7 @@ public class OidcProviderController : ControllerBase
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
         var email = User.FindFirstValue(ClaimTypes.Email) ?? User.FindFirstValue("email");
         var name = User.FindFirstValue(ClaimTypes.Name) ?? User.FindFirstValue("name") ?? email;
+        var emailVerified = string.Equals(User.FindFirstValue("email_verified"), "true", StringComparison.OrdinalIgnoreCase);
 
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
 
@@ -418,7 +488,7 @@ public class OidcProviderController : ControllerBase
             sub = userId,
             name = name ?? "Mycelis User",
             email = email ?? $"{userId}@mycelis.local",
-            email_verified = true
+            email_verified = emailVerified
         });
     }
 
@@ -428,5 +498,9 @@ public class OidcProviderController : ControllerBase
         public required string UserId { get; set; }
         public string? Nonce { get; set; }
         public string? ClientId { get; set; }
+        public string? RedirectUri { get; set; }
+        public string? CodeChallenge { get; set; }
+        public string? CodeChallengeMethod { get; set; }
+        public DateTime ExpiresAt { get; set; }
     }
 }

@@ -88,9 +88,9 @@ public class UserAccountService<TUser> : IUserAccountService
 
             var deactivation = new UserDeactivationRequest { UserId = userId, IsDeactivated = true, DeactivatedAt = DateTime.UtcNow };
             await _context.UserDeactivationRequests.AddAsync(deactivation);
+            await RevokeAllUserCredentialsAsync(userId);
             await _context.SaveChangesAsync();
-
-            // Optional: SignOut user, block login, etc.
+            await _userManager.UpdateSecurityStampAsync(user);
 
             return OperationResult.Ok();
         }
@@ -118,12 +118,35 @@ public class UserAccountService<TUser> : IUserAccountService
 
             var deletion = new UserDeletionRequest { UserId = userId, IsDeleted = true, DeletedAt = DateTime.UtcNow };
             await _context.UserDeletionRequests.AddAsync(deletion);
+            await RevokeAllUserCredentialsAsync(userId);
             await _context.SaveChangesAsync();
+            await _userManager.UpdateSecurityStampAsync(user);
 
-            // Optional: delete user completely
             await _userManager.DeleteAsync(user);
 
             return OperationResult.Ok();
+        }
+
+        private async Task RevokeAllUserCredentialsAsync(string userId)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var refreshTokens = await _context.RefreshTokens
+                .Where(t => t.UserId == userId && !t.IsRevoked)
+                .ToListAsync();
+            foreach (var t in refreshTokens)
+                t.IsRevoked = true;
+
+            var pats = await _context.PersonalAccessTokens
+                .Where(p => p.UserId == userId && p.RevokedAt == null)
+                .ToListAsync();
+            foreach (var p in pats)
+                p.RevokedAt = now;
+
+            var sessions = await _context.UserSessions
+                .Where(s => s.UserId == userId && s.IsActive)
+                .ToListAsync();
+            foreach (var s in sessions)
+                s.IsActive = false;
         }
 
         public async Task<OperationResult<UserDeletionRequest>> GetDeletionStatusAsync(string userId)

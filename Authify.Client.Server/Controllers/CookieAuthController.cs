@@ -47,7 +47,7 @@ public class CookieAuthController : ControllerBase
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
         request.DeviceName ??= Request.Headers["Device-Name"].FirstOrDefault() ?? "Unknown";
-        request.IpAddress ??= HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
+        request.IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "Unknown";
 
         var result = await _cookieAuthService.ValidateCredentialsAsync(request);
         if (!result.Success)

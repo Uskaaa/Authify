@@ -41,9 +41,6 @@ public static class ExternalAuthHelpers
     public static bool IsExternalEmailVerified(ClaimsPrincipal principal)
     {
         var claim = principal.FindFirstValue("email_verified");
-        if (string.IsNullOrWhiteSpace(claim))
-            return true;
-
         return string.Equals(claim, "true", StringComparison.OrdinalIgnoreCase);
     }
 

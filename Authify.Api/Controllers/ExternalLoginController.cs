@@ -58,17 +58,9 @@ public class ExternalLoginController : ControllerBase
     }
 
     [HttpPost("connect")]
-    public async Task<IActionResult> ConnectProvider([FromBody] ConnectExternalLoginRequest externalLoginRequest)
+    public IActionResult ConnectProvider([FromBody] ConnectExternalLoginRequest externalLoginRequest)
     {
-        var userId = GetUserId();
-        if (string.IsNullOrEmpty(userId))
-            return Unauthorized();
-        
-        var result = await _externalLoginService.ConnectProviderAsync(userId, externalLoginRequest);
-
-        if (!result.Success)
-            return BadRequest(result);
-
-        return Ok(result);
+        return BadRequest(OperationResult.Fail(
+            "Direct external login linking is disabled. Connect providers through the verified OAuth flow."));
     }
 }

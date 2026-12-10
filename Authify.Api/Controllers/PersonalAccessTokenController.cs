@@ -3,6 +3,7 @@ using Authify.Core.Interfaces;
 using Authify.Core.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Authify.Api.Controllers;
 
@@ -54,6 +55,7 @@ public class PersonalAccessTokenController : ControllerBase
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("AuthPolicy")]
     [HttpGet("resolve")]
     public async Task<IActionResult> Resolve([FromQuery] string token)
     {

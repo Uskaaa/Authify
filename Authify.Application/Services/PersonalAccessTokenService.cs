@@ -128,6 +128,13 @@ public class PersonalAccessTokenService : IPersonalAccessTokenService
         if (match is null)
             return OperationResult<ResolvePersonalAccessTokenResponse>.Fail("Invalid or expired PAT token.");
 
+        var isDeactivated = await _dbContext.UserDeactivationRequests
+            .AnyAsync(d => d.UserId == match.UserId && d.IsDeactivated);
+        var isDeleted = await _dbContext.UserDeletionRequests
+            .AnyAsync(d => d.UserId == match.UserId && d.IsDeleted);
+        if (isDeactivated || isDeleted)
+            return OperationResult<ResolvePersonalAccessTokenResponse>.Fail("Invalid or expired PAT token.");
+
         return OperationResult<ResolvePersonalAccessTokenResponse>.Ok(new ResolvePersonalAccessTokenResponse
         {
             TenantId = match.TenantId,

@@ -27,6 +27,8 @@ public class JwtTokenService<TUser> : IJwtTokenService where TUser : Application
     public async Task<string> GenerateTokenAsync(string userId)
     {
         var user = await _userManager.FindByIdAsync(userId);
+        if (user == null || await _userManager.IsLockedOutAsync(user))
+            throw new UnauthorizedAccessException("User is not permitted to sign in.");
         
         // 1. Standard Claims
         var claims = new List<Claim>

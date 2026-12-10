@@ -71,26 +71,11 @@ public class ExternalLoginManagementService<TUser> : IExternalLoginManagementSer
         return OperationResult.Ok();
     }
 
-    public async Task<OperationResult> ConnectProviderAsync(string userId, ConnectExternalLoginRequest loginRequest)
+    public Task<OperationResult> ConnectProviderAsync(string userId, ConnectExternalLoginRequest loginRequest)
     {
-        var user = await _userManager.FindByIdAsync(userId);
-        if (user == null)
-            return OperationResult.Fail("User not found");
-
-        var logins = await _userManager.GetLoginsAsync(user);
-        if (logins.Any(p => p.LoginProvider == loginRequest.LoginProvider))
-            return OperationResult.Fail("Provider already connected");
-
-        var userLoginInfo = new UserLoginInfo(
-            loginRequest.LoginProvider,
-            loginRequest.ProviderKey,
-            loginRequest.ProviderDisplayName
-        );
-
-        var result = await _userManager.AddLoginAsync(user, userLoginInfo);
-        if (!result.Succeeded)
-            return OperationResult.Fail(result.Errors.FirstOrDefault()?.Description ?? "Unknown error");
-
-        return OperationResult.Ok();
+        // Security: Never link an external login from client-supplied provider/key metadata
+        // without server-side OAuth state/callback verification.
+        return Task.FromResult(OperationResult.Fail(
+            "Direct external login linking is disabled. Connect providers through the verified OAuth sign-in flow."));
     }
 }

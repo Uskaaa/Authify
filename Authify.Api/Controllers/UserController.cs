@@ -3,6 +3,7 @@ using Authify.Core.Interfaces;
 using Authify.Core.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Authify.Api.Controllers;
 
@@ -24,6 +25,7 @@ public class UserController : ControllerBase
     public async Task<IActionResult> RegistrationStatus() =>
         Ok(new RegistrationStatusResponse { SelfRegistrationOpen = _registrationPolicy == null || await _registrationPolicy.IsSelfRegistrationOpenAsync(HttpContext.RequestAborted) });
     
+    [EnableRateLimiting("AuthPolicy")]
     [HttpPost(nameof(Register))]
     public async Task<IActionResult> Register([FromBody] RegisterRequest registerRequest)
     {
@@ -44,16 +46,15 @@ public class UserController : ControllerBase
         return BadRequest("Something went wrong.");
     }
     
+    [EnableRateLimiting("AuthPolicy")]
     [HttpPost(nameof(ForgotPassword))]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest forgotPasswordRequest)
     {
-        var result = await _userService.ForgotPasswordAsync(forgotPasswordRequest);
-        
-        if (result.Success) return Ok(result);
-        
-        return BadRequest("Something went wrong.");
+        await _userService.ForgotPasswordAsync(forgotPasswordRequest);
+        return Ok(Core.Common.OperationResult.Ok());
     }
-    
+
+    [EnableRateLimiting("AuthPolicy")]
     [HttpPost(nameof(ResetPassword))]
     public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest resetPasswordRequest)
     {

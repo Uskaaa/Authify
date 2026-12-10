@@ -48,6 +48,17 @@ public class UserSessionService : IUserSessionService
         }
     }
 
+    public async Task MarkSessionInactiveAsync(string userId, string sessionId)
+    {
+        var session = await _context.UserSessions
+            .FirstOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId);
+        if (session != null)
+        {
+            session.IsActive = false;
+            await _context.SaveChangesAsync();
+        }
+    }
+
     public async Task UpdateLastSeenAsync(string sessionId)
     {
         var session = await _context.UserSessions.FindAsync(sessionId);

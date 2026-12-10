@@ -51,7 +51,11 @@ public class UserSessionController : ControllerBase
     [HttpPost("logout")]
     public async Task<IActionResult> Logout([FromBody] LogoutSessionRequest request)
     {
-        await _userSessionService.MarkSessionInactiveAsync(request.SessionId);
+        var userId = GetUserId();
+        if (string.IsNullOrEmpty(userId))
+            return Unauthorized();
+
+        await _userSessionService.MarkSessionInactiveAsync(userId, request.SessionId);
         return Ok();
     }
 

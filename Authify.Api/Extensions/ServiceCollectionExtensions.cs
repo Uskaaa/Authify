@@ -78,6 +78,7 @@ public static class ServiceCollectionExtensions
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = jwtIssuer,
                     ValidAudience = jwtAudience,
+                    ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
                     ClockSkew = TimeSpan.Zero,
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
                 };
@@ -121,6 +122,16 @@ public static class ServiceCollectionExtensions
                 githubOptions.SignInScheme = IdentityConstants.ExternalScheme;
 
                 githubOptions.Scope.Add("user:email");
+                githubOptions.Events.OnCreatingTicket = ctx =>
+                {
+                    if (ctx.Identity != null &&
+                        !string.IsNullOrEmpty(ctx.Identity.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value) &&
+                        ctx.Identity.FindFirst("email_verified") == null)
+                    {
+                        ctx.Identity.AddClaim(new System.Security.Claims.Claim("email_verified", "true"));
+                    }
+                    return Task.CompletedTask;
+                };
             });
         }
 
