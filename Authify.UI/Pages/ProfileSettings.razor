@@ -265,23 +265,21 @@
             {
                 <div class="auth-mb-8 card-surface" style="padding:0;overflow:hidden;">
                     <div class="auth-px-6 auth-py-4 auth-border-b" style="border-color:var(--border);">
-                        <h3 class="auth-text-lg auth-font-bold"
+                        <h3 id="authify-language-title" class="auth-text-lg auth-font-bold"
                             style="color:var(--text-primary);">@Loc["Title_Language"]</h3>
                         <p class="auth-mt-1 auth-text-sm"
                            style="color:var(--text-secondary);">@Loc["Text_LanguageDesc"]</p>
                     </div>
                     <div class="auth-px-6 auth-py-6">
-                        <div class="auth-inline-flex auth-flex-wrap" style="gap:0.25rem;padding:0.25rem;border-radius:0.625rem;background:var(--bg-elevated);border:1px solid var(--border);">
+                        @* Auswahlfeld statt Button-Reihe: bleibt bei beliebig vielen Sprachen gleich breit. *@
+                        <select id="authify-language" aria-labelledby="authify-language-title" class="select-field" style="max-width:20rem;"
+                                disabled="@_isSwitchingCulture"
+                                @onchange="e => SelectCultureAsync(e.Value?.ToString() ?? _selectedCulture)">
                             @foreach (var culture in _supportedCultures)
                             {
-                                var isActive = culture.Code == _selectedCulture;
-                                <button type="button" disabled="@_isSwitchingCulture"
-                                        @onclick="() => SelectCultureAsync(culture.Code)"
-                                        style="@($"padding:0.5rem 1.125rem;border-radius:0.4375rem;border:none;font-size:0.8125rem;font-weight:600;cursor:pointer;transition:background .15s,color .15s;background:{(isActive ? "var(--accent)" : "transparent")};color:{(isActive ? "#fff" : "var(--text-secondary)")};")">
-                                    @culture.DisplayName
-                                </button>
+                                <option value="@culture.Code" lang="@culture.Code" selected="@(culture.Code == _selectedCulture)">@culture.DisplayName</option>
                             }
-                        </div>
+                        </select>
                     </div>
                 </div>
             }
