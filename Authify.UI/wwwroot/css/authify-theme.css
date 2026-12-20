@@ -129,3 +129,12 @@
 .auth-monochrome-logo {
     filter: var(--monochrome-logo-filter);
 }
+
+/* ── Offener Dialog: die Seite dahinter scrollt nicht ─────────────── */
+html:has(.auth-fixed.auth-inset-0:not(.auth-hidden)) {
+    overflow: hidden;
+}
+/* sonst wird body selbst zum Scrollbereich und sticky-Elemente springen */
+html:has(.auth-fixed.auth-inset-0:not(.auth-hidden)) > body {
+    overflow: visible;
+}
